@@ -1,0 +1,17 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake --preset windows-x64
+      - run: cmake --build --preset release

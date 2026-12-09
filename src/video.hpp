@@ -1,0 +1,41 @@
+#pragma once
+
+#include "desktop.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+
+namespace turbo {
+
+enum class Fit { fill, contain };
+
+struct FrameCounts {
+    std::optional<uint64_t> rendered;
+    std::optional<uint64_t> dropped;
+};
+
+class Video {
+public:
+    Video(const std::filesystem::path& path, const Display& display, Fit fit);
+    ~Video();
+    Video(const Video&) = delete;
+    Video& operator=(const Video&) = delete;
+
+    // Calls are made on the owning Win32 thread, with COM and Media Foundation initialized.
+    [[nodiscard]] bool prepare();
+    [[nodiscard]] bool valid() const;
+    void check_error() const;
+    void layout(const Display& display, Fit fit);
+    void play();
+    void pause();
+    [[nodiscard]] FrameCounts frames() const;
+    [[nodiscard]] double position() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace turbo
