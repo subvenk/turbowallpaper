@@ -25,6 +25,10 @@ target_link_libraries(turbo_control PUBLIC turbo_playback advapi32 shell32)
 add_executable(turbowallpaper src/cli.cpp)
 target_link_libraries(turbowallpaper PRIVATE turbo_control)
 
+add_executable(turbo-app WIN32 src/app.cpp src/gui.cpp src/app.manifest)
+set_target_properties(turbo-app PROPERTIES OUTPUT_NAME "TurboWallpaper.App")
+target_link_libraries(turbo-app PRIVATE turbo_control dwmapi wtsapi32 uuid)
+
 include(CTest)
 if(BUILD_TESTING)
     find_program(POWERSHELL_EXECUTABLE pwsh REQUIRED)

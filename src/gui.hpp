@@ -1,0 +1,27 @@
+#pragma once
+
+#include "control.hpp"
+
+#include <functional>
+#include <memory>
+
+namespace turbo {
+
+class Gui {
+public:
+    Gui(HINSTANCE instance, std::function<Response(const Request&)> execute);
+    ~Gui();
+    Gui(const Gui&) = delete;
+    Gui& operator=(const Gui&) = delete;
+
+    void show();
+    void refresh(const Response& response);
+    void restore_tray();
+    bool handle_message(MSG& message);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace turbo
