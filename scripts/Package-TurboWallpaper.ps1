@@ -13,6 +13,7 @@ $files = [ordered]@{
     'Install-TurboWallpaper.ps1'   = Join-Path $PSScriptRoot 'Install-TurboWallpaper.ps1'
     'Uninstall-TurboWallpaper.ps1' = Join-Path $PSScriptRoot 'Uninstall-TurboWallpaper.ps1'
     'README.md'                   = Join-Path $PSScriptRoot '..\README.md'
+    'assets/readme-header.png'     = Join-Path $PSScriptRoot '..\assets\readme-header.png'
 }
 foreach ($source in $files.Values) {
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
