@@ -2,6 +2,8 @@
 #include "native.hpp"
 #include "resource.h"
 
+#include <commctrl.h>
+#include <dwmapi.h>
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <windowsx.h>
@@ -16,14 +18,59 @@ namespace {
 
 enum : UINT {
     choose_id = 100, display_id, fit_id, apply_id, toggle_id, stop_id, startup_id,
-    tray_open_id, tray_exit_id
+    tray_open_id, tray_exit_id, fullscreen_id
 };
 
 constexpr UINT tray_message = WM_APP + 21;
 constexpr UINT tray_icon_id = 1;
-constexpr int minimum_width = 560;
-constexpr int minimum_height = 420;
+constexpr int minimum_width = 660;
+constexpr int minimum_height = 455;
 constexpr wchar_t window_class[] = L"TurboWallpaper.Controls";
+
+constexpr COLORREF background = RGB(17, 19, 25);
+constexpr COLORREF panel = RGB(26, 30, 39);
+constexpr COLORREF field = RGB(35, 40, 52);
+constexpr COLORREF border = RGB(70, 80, 103);
+constexpr COLORREF text_color = RGB(242, 244, 249);
+constexpr COLORREF secondary_text = RGB(174, 184, 204);
+constexpr COLORREF disabled_text = RGB(137, 149, 173);
+constexpr COLORREF focus_color = RGB(164, 187, 255);
+constexpr COLORREF blue = RGB(46, 77, 194);
+constexpr COLORREF blue_hover = RGB(60, 92, 215);
+constexpr COLORREF blue_pressed = RGB(34, 57, 157);
+constexpr COLORREF error_color = RGB(255, 170, 165);
+
+void rounded_box(HDC dc, const RECT& rect, COLORREF fill, COLORREF outline, int radius) {
+    const auto old_pen = SelectObject(dc, GetStockObject(DC_PEN));
+    const auto old_brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+    SetDCBrushColor(dc, fill);
+    SetDCPenColor(dc, outline);
+    RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+}
+
+void focus_outline(HDC dc, RECT rect, int inset) {
+    InflateRect(&rect, -inset, -inset);
+    const auto old_brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+    SetDCBrushColor(dc, focus_color);
+    FrameRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    SelectObject(dc, old_brush);
+}
+
+void select_if_changed(HWND combo, WPARAM selection) {
+    if (static_cast<WPARAM>(SendMessageW(combo, CB_GETCURSEL, 0, 0)) != selection) {
+        SendMessageW(combo, CB_SETCURSEL, selection, 0);
+        InvalidateRect(combo, nullptr, FALSE);
+    }
+}
+
+void check_if_changed(HWND checkbox, bool checked) {
+    const WPARAM desired = checked ? BST_CHECKED : BST_UNCHECKED;
+    if (static_cast<WPARAM>(SendMessageW(checkbox, BM_GETCHECK, 0, 0)) != desired) {
+        SendMessageW(checkbox, BM_SETCHECK, desired, 0);
+    }
+}
 
 std::wstring playback_text(Playback playback) {
     switch (playback) {
@@ -68,6 +115,10 @@ struct Gui::Impl {
         }
         if (font) DeleteObject(font);
         if (title_font) DeleteObject(title_font);
+        if (header_icon) DestroyIcon(header_icon);
+        if (background_brush) DeleteObject(background_brush);
+        if (panel_brush) DeleteObject(panel_brush);
+        if (field_brush) DeleteObject(field_brush);
     }
 
     void initialize() {
@@ -88,44 +139,57 @@ struct Gui::Impl {
         cls.hIcon = icon;
         cls.hIconSm = small_icon ? small_icon : icon;
         cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        cls.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
         cls.lpszClassName = window_class;
         if (!RegisterClassExW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
             check_win(FALSE, "Register the controls window");
         }
 
         constexpr DWORD ex_style = WS_EX_APPWINDOW | WS_EX_CONTROLPARENT;
-        constexpr DWORD style = WS_OVERLAPPEDWINDOW;
+        constexpr DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+        background_brush = CreateSolidBrush(background);
+        panel_brush = CreateSolidBrush(panel);
+        field_brush = CreateSolidBrush(field);
+        if (!background_brush || !panel_brush || !field_brush) {
+            throw std::runtime_error("Create the controls window palette.");
+        }
         window = CreateWindowExW(ex_style, window_class, L"TurboWallpaper", style,
                                 CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
                                 nullptr, nullptr, instance, this);
         check_win(window != nullptr, "Create the controls window");
         dpi = GetDpiForWindow(window);
-        RECT bounds{0, 0, px(600), px(440)};
+        RECT bounds{0, 0, px(720), px(462)};
         AdjustWindowRectExForDpi(&bounds, style, FALSE, ex_style, dpi);
         SetWindowPos(window, nullptr, 0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top,
                      SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER);
 
-        title = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
+        clip = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
         state = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
-        clip = child(L"STATIC", L"", SS_NOPREFIX | SS_PATHELLIPSIS);
-        choose = child(L"BUTTON", L"&Choose MP4\u2026", WS_TABSTOP | BS_DEFPUSHBUTTON, choose_id);
-        drop_hint = child(L"STATIC", L"You can also drop an MP4 file into this window.", SS_NOPREFIX);
+        reason = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
+        choose = child(L"BUTTON", L"&Choose video\u2026", WS_TABSTOP | BS_DEFPUSHBUTTON, choose_id);
+        toggle = child(L"BUTTON", L"&Pause", WS_TABSTOP, toggle_id);
+        stop = child(L"BUTTON", L"S&top", WS_TABSTOP, stop_id);
+        drop_hint = child(L"STATIC", L"Or drop an MP4 anywhere in this window.", SS_NOPREFIX);
 
-        display_label = child(L"STATIC", L"Display", SS_NOPREFIX);
-        display_select = child(L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, display_id);
-        fit_label = child(L"STATIC", L"Sizing", SS_NOPREFIX);
-        fit_select = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, fit_id);
+        constexpr DWORD combo_style = WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
+        display_label = child(L"STATIC", L"&Display", 0);
+        display_select = child(L"COMBOBOX", L"", combo_style | WS_VSCROLL, display_id);
+        fit_label = child(L"STATIC", L"Si&zing", 0);
+        fit_select = child(L"COMBOBOX", L"", combo_style, fit_id);
+        if (!SetWindowSubclass(display_select, combo_proc, 1, reinterpret_cast<DWORD_PTR>(this)) ||
+            !SetWindowSubclass(fit_select, combo_proc, 1, reinterpret_cast<DWORD_PTR>(this))) {
+            throw std::runtime_error("Style the wallpaper controls.");
+        }
         SendMessageW(fit_select, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Fill"));
         SendMessageW(fit_select, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Fit"));
-        SendMessageW(fit_select, CB_SETCURSEL, 0, 0);
+        select_if_changed(fit_select, 0);
 
-        toggle = child(L"BUTTON", L"&Pause", WS_TABSTOP, toggle_id);
-        stop = child(L"BUTTON", L"&Stop", WS_TABSTOP, stop_id);
         apply = child(L"BUTTON", L"&Apply display settings", WS_TABSTOP, apply_id);
+        fullscreen = child(L"BUTTON", L"&Keep playing during fullscreen apps",
+                           WS_TABSTOP | BS_AUTOCHECKBOX, fullscreen_id);
         startup = child(L"BUTTON", L"&Launch at sign-in", WS_TABSTOP | BS_AUTOCHECKBOX, startup_id);
         error_label = child(L"STATIC", L"", SS_NOPREFIX | SS_EDITCONTROL);
         DragAcceptFiles(window, TRUE);
+        update_theme();
         change_fonts();
         layout();
         update_state();
@@ -141,55 +205,256 @@ struct Gui::Impl {
 
     int px(int size) const { return MulDiv(size, dpi, USER_DEFAULT_SCREEN_DPI); }
 
+    void update_theme() {
+        HIGHCONTRASTW settings{};
+        settings.cbSize = sizeof(settings);
+        high_contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(settings), &settings, 0) &&
+                        (settings.dwFlags & HCF_HIGHCONTRASTON) != 0;
+        const BOOL dark = !high_contrast;
+        const COLORREF caption = dark ? background : DWMWA_COLOR_DEFAULT;
+        const COLORREF caption_text = dark ? text_color : DWMWA_COLOR_DEFAULT;
+        DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+        DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+        DwmSetWindowAttribute(window, DWMWA_TEXT_COLOR, &caption_text, sizeof(caption_text));
+        RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
+    }
+
     void change_fonts() {
         NONCLIENTMETRICSW metrics{};
         metrics.cbSize = sizeof(metrics);
         if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi)) return;
+        metrics.lfMessageFont.lfHeight = -px(15);
         HFONT new_font = CreateFontIndirectW(&metrics.lfMessageFont);
         auto heading = metrics.lfMessageFont;
-        heading.lfHeight = -px(28);
+        heading.lfHeight = -px(24);
         heading.lfWeight = FW_SEMIBOLD;
         HFONT new_title_font = CreateFontIndirectW(&heading);
         if (new_font) {
-            for (const HWND control : {state, clip, choose, drop_hint, display_label, display_select, fit_label,
-                                       fit_select, toggle, stop, apply, startup, error_label}) {
+            for (const HWND control : {state, reason, choose, drop_hint, display_label, display_select, fit_label,
+                                       fit_select, toggle, stop, apply, fullscreen, startup, error_label}) {
                 SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(new_font), TRUE);
             }
             if (font) DeleteObject(font);
             font = new_font;
         }
         if (new_title_font) {
-            SendMessageW(title, WM_SETFONT, reinterpret_cast<WPARAM>(new_title_font), TRUE);
+            SendMessageW(clip, WM_SETFONT, reinterpret_cast<WPARAM>(new_title_font), TRUE);
             if (title_font) DeleteObject(title_font);
             title_font = new_title_font;
         }
+        for (const HWND combo : {display_select, fit_select}) {
+            SendMessageW(combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), px(31));
+            SendMessageW(combo, CB_SETITEMHEIGHT, 0, px(29));
+        }
+        if (header_icon) DestroyIcon(header_icon);
+        header_icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_TURBOWALLPAPER),
+            IMAGE_ICON, px(64), px(64), 0));
     }
 
     void layout() {
         if (!error_label) return;
         RECT bounds{};
         GetClientRect(window, &bounds);
-        const int body = static_cast<int>(bounds.right) - px(48);
-        const int fit_width = px(136);
-        const int display_width = body - px(16) - fit_width;
+        const int body = std::max(0, static_cast<int>(bounds.right) - px(48));
+        const int card_width = std::max(0, body - px(36));
+        const int fit_width = px(102);
+        const int apply_width = px(172);
+        const int display_width = std::max(0, card_width - fit_width - apply_width - px(24));
         const auto place = [this](HWND control, int x, int y, int width, int height) {
             MoveWindow(control, x, px(y), width, px(height), TRUE);
         };
-        const int left = px(24);
-        place(title, left, 20, body, 38);
-        place(clip, left, 65, body, 21);
-        place(state, left, 92, body, 23);
-        place(choose, left, 125, body, 46);
-        place(drop_hint, left, 183, body, 20);
-        place(display_label, left, 224, display_width, 21);
-        place(display_select, left, 249, display_width, 220);
-        place(fit_label, left + display_width + px(16), 224, fit_width, 21);
-        place(fit_select, left + display_width + px(16), 249, fit_width, 105);
-        place(toggle, left, 296, px(92), 32);
-        place(stop, left + px(102), 296, px(84), 32);
-        place(apply, left + body - px(170), 296, px(170), 32);
-        place(startup, left, 342, body, 24);
-        place(error_label, left, 375, body, 40);
+        const int header_left = px(128);
+        const int header_width = std::max(0, body - px(104));
+        place(clip, header_left, 28, header_width, 32);
+        place(state, header_left + px(14), 64, std::max(0, header_width - px(14)), 19);
+        place(reason, header_left, 89, header_width, 20);
+
+        const int left = px(42);
+        place(choose, left, 147, px(153), 37);
+        place(toggle, left + px(165), 147, px(113), 37);
+        place(stop, left + px(290), 147, px(88), 37);
+        place(drop_hint, left, 194, card_width, 20);
+
+        const int fit_left = left + display_width + px(12);
+        place(display_label, left, 257, display_width, 20);
+        place(display_select, left, 282, display_width, 228);
+        place(fit_label, fit_left, 257, fit_width, 20);
+        place(fit_select, fit_left, 282, fit_width, 112);
+        place(apply, fit_left + fit_width + px(12), 282, apply_width, 37);
+        place(fullscreen, left, 345, px(290), 26);
+        place(startup, left + px(304), 345, std::max(0, card_width - px(304)), 26);
+        place(error_label, px(24), 398, body, 47);
+        InvalidateRect(window, nullptr, FALSE);
+    }
+
+    void paint_background(HDC dc) const {
+        RECT body{};
+        GetClientRect(window, &body);
+        FillRect(dc, &body, high_contrast ? GetSysColorBrush(COLOR_WINDOW) : background_brush);
+        if (!high_contrast) {
+            const long right = std::max<long>(px(25), body.right - px(24));
+            rounded_box(dc, {px(24), px(23), px(106), px(105)}, panel, border, px(18));
+            rounded_box(dc, {px(24), px(128), right, px(224)}, panel, border, px(16));
+            rounded_box(dc, {px(24), px(240), right, px(386)}, panel, border, px(16));
+            RECT separator{px(42), px(329), right - px(18), px(329) + 1};
+            FillRect(dc, &separator, field_brush);
+            rounded_box(dc, {px(128), px(69), px(135), px(76)}, focus_color, focus_color, px(7));
+        }
+        if (header_icon) DrawIconEx(dc, px(33), px(32), header_icon, px(64), px(64), 0, nullptr, DI_NORMAL);
+    }
+
+    LRESULT color_static(HDC dc, HWND control) const {
+        if (high_contrast) {
+            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+            SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+            return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+        }
+        const bool in_panel = control == drop_hint || control == display_label || control == fit_label ||
+                              control == fullscreen || control == startup;
+        COLORREF ink = text_color;
+        if (control == reason || control == drop_hint) ink = secondary_text;
+        if (control == state) ink = focus_color;
+        if (control == error_label) ink = error_color;
+        SetBkColor(dc, in_panel ? panel : background);
+        SetTextColor(dc, ink);
+        return reinterpret_cast<LRESULT>(in_panel ? panel_brush : background_brush);
+    }
+
+    void draw_button(const NMCUSTOMDRAW& item) const {
+        const auto control = item.hdr.hwndFrom;
+        const bool enabled = IsWindowEnabled(control) != FALSE;
+        const auto button_state = SendMessageW(control, BM_GETSTATE, 0, 0);
+        const bool pressed = enabled && ((item.uItemState & CDIS_SELECTED) || (button_state & BST_PUSHED));
+        const bool hovered = enabled && (item.uItemState & CDIS_HOT);
+        const bool checkbox = control == fullscreen || control == startup;
+        const auto dc = item.hdc;
+        RECT text_rect = item.rc;
+        FillRect(dc, &item.rc, panel_brush);
+        if (checkbox) {
+            const long top = (item.rc.top + item.rc.bottom - px(17)) / 2;
+            const RECT mark{item.rc.left + px(5), top, item.rc.left + px(22), top + px(17)};
+            const bool checked = (button_state & BST_CHECKED) != 0;
+            const COLORREF fill = checked ? (pressed ? blue_pressed : blue) : (hovered ? border : field);
+            rounded_box(dc, mark, fill, checked ? focus_color : border, px(4));
+            if (checked) {
+                const auto old_pen = SelectObject(dc, GetStockObject(DC_PEN));
+                SetDCPenColor(dc, text_color);
+                const POINT tick[] = {{mark.left + px(4), mark.top + px(8)},
+                                      {mark.left + px(7), mark.top + px(11)},
+                                      {mark.left + px(13), mark.top + px(5)}};
+                Polyline(dc, tick, ARRAYSIZE(tick));
+                SelectObject(dc, old_pen);
+            }
+            text_rect.left += px(31);
+        } else {
+            const bool primary = enabled && control == choose;
+            const COLORREF fill = primary ? (pressed ? blue_pressed : hovered ? blue_hover : blue)
+                                          : (pressed ? panel : hovered ? border : field);
+            rounded_box(dc, item.rc, fill, primary ? blue_hover : border, px(10));
+            text_rect.left += px(7);
+            text_rect.right -= px(7);
+        }
+
+        wchar_t label[128]{};
+        GetWindowTextW(control, label, ARRAYSIZE(label));
+        const auto old_font = SelectObject(dc, font);
+        SetTextColor(dc, enabled ? text_color : disabled_text);
+        SetBkMode(dc, TRANSPARENT);
+        UINT flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | (checkbox ? DT_LEFT : DT_CENTER);
+        if (SendMessageW(control, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL) flags |= DT_HIDEPREFIX;
+        DrawTextW(dc, label, -1, &text_rect, flags);
+        SelectObject(dc, old_font);
+        if (GetFocus() == control) focus_outline(dc, item.rc, px(2));
+    }
+
+    void draw_combo_text(HDC dc, HWND combo, RECT text_rect, LRESULT index, COLORREF ink) const {
+        const auto length = SendMessageW(combo, CB_GETLBTEXTLEN, static_cast<WPARAM>(index), 0);
+        std::wstring label;
+        if (length != CB_ERR) {
+            label.resize(static_cast<size_t>(length) + 1);
+            SendMessageW(combo, CB_GETLBTEXT, static_cast<WPARAM>(index), reinterpret_cast<LPARAM>(label.data()));
+            label.resize(static_cast<size_t>(length));
+        } else if (combo == display_select) {
+            label = L"No display connected";
+        }
+        const auto old_font = SelectObject(dc, font);
+        SetTextColor(dc, ink);
+        SetBkMode(dc, TRANSPARENT);
+        DrawTextW(dc, label.c_str(), static_cast<int>(label.size()), &text_rect,
+                  DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(dc, old_font);
+    }
+
+    void draw_combo_item(const DRAWITEMSTRUCT& item) const {
+        const bool selected = (item.itemState & ODS_SELECTED) != 0;
+        const bool enabled = (item.itemState & ODS_DISABLED) == 0;
+        COLORREF ink = enabled ? text_color : disabled_text;
+        const auto dc = item.hDC;
+        if (high_contrast) {
+            ink = GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : enabled ? COLOR_WINDOWTEXT : COLOR_GRAYTEXT);
+            FillRect(dc, &item.rcItem, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+        } else if (selected) {
+            SetBkColor(dc, blue);
+            ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &item.rcItem, nullptr, 0, nullptr);
+        } else {
+            FillRect(dc, &item.rcItem, field_brush);
+        }
+        auto text_rect = item.rcItem;
+        text_rect.left += px(10);
+        text_rect.right -= px(10);
+        const auto index = item.itemID == static_cast<UINT>(-1) ? CB_ERR : static_cast<LRESULT>(item.itemID);
+        draw_combo_text(dc, item.hwndItem, text_rect, index, ink);
+        if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
+            auto focus_rect = item.rcItem;
+            if (high_contrast) DrawFocusRect(dc, &focus_rect);
+            else focus_outline(dc, focus_rect, px(2));
+        }
+    }
+
+    void paint_combo(HWND combo, HDC dc) const {
+        RECT box{};
+        GetClientRect(combo, &box);
+        const bool enabled = IsWindowEnabled(combo) != FALSE;
+        const bool focused = GetFocus() == combo || SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0);
+        FillRect(dc, &box, panel_brush);
+        rounded_box(dc, box, field, focused ? focus_color : border, px(9));
+        RECT text_rect{box.left + px(12), box.top, box.right - px(29), box.bottom};
+        draw_combo_text(dc, combo, text_rect, SendMessageW(combo, CB_GETCURSEL, 0, 0),
+                        enabled ? text_color : disabled_text);
+        const auto old_pen = SelectObject(dc, GetStockObject(DC_PEN));
+        SetDCPenColor(dc, enabled ? text_color : disabled_text);
+        const long x = box.right - px(17);
+        const long y = (box.top + box.bottom) / 2;
+        const POINT arrow[] = {{x - px(4), y - px(2)}, {x, y + px(2)}, {x + px(4), y - px(2)}};
+        Polyline(dc, arrow, ARRAYSIZE(arrow));
+        SelectObject(dc, old_pen);
+        if (focused) focus_outline(dc, box, px(2));
+    }
+
+    static LRESULT CALLBACK combo_proc(HWND combo, UINT message, WPARAM wparam, LPARAM lparam,
+                                       UINT_PTR id, DWORD_PTR data) {
+        const auto& self = *reinterpret_cast<Impl*>(data);
+        if (message == WM_NCDESTROY) {
+            RemoveWindowSubclass(combo, combo_proc, id);
+        } else if (!self.high_contrast) {
+            if (message == WM_PAINT) {
+                PAINTSTRUCT paint{};
+                if (wparam) self.paint_combo(combo, reinterpret_cast<HDC>(wparam));
+                else {
+                    const auto dc = BeginPaint(combo, &paint);
+                    self.paint_combo(combo, dc);
+                    EndPaint(combo, &paint);
+                }
+                return 0;
+            }
+            if (message == WM_PRINTCLIENT) {
+                self.paint_combo(combo, reinterpret_cast<HDC>(wparam));
+                return 0;
+            }
+            if (message == WM_ERASEBKGND) return 1;
+            if (message == WM_NCPAINT) return 0;
+        }
+        return DefSubclassProc(combo, message, wparam, lparam);
     }
 
     void minimum_size(MINMAXINFO& info) const {
@@ -236,10 +501,10 @@ struct Gui::Impl {
             }
             if (choice == monitors.end()) choice = monitors.begin();
             if (choice != monitors.end()) {
-                SendMessageW(display_select, CB_SETCURSEL, static_cast<WPARAM>(choice - monitors.begin()), 0);
+                select_if_changed(display_select, static_cast<WPARAM>(choice - monitors.begin()));
             }
         }
-        if (!draft) SendMessageW(fit_select, CB_SETCURSEL, status.fit == Fit::contain ? 1 : 0, 0);
+        if (!draft) select_if_changed(fit_select, status.fit == Fit::contain ? 1 : 0);
         update_state();
     }
 
@@ -253,9 +518,9 @@ struct Gui::Impl {
     }
 
     void update_state() {
-        set_text(title, playback_text(status.playback));
-        set_text(state, status.reason);
-        set_text(clip, status.clip.empty() ? L"No video selected" : status.clip.native());
+        set_text(state, playback_text(status.playback));
+        set_text(reason, status.reason);
+        set_text(clip, status.clip.empty() ? L"No video selected" : status.clip.filename().native());
         set_text(toggle, will_pause() ? L"&Pause" : L"&Resume");
         set_text(error_label, action_error.empty() ? status.last_error : action_error);
         EnableWindow(choose, !loading() && !monitors.empty());
@@ -265,7 +530,8 @@ struct Gui::Impl {
         EnableWindow(stop, can_stop());
         const bool changed = selected_display() != status.display || selected_fit() != status.fit;
         EnableWindow(apply, !loading() && !status.clip.empty() && selected_display().has_value() && draft && changed);
-        SendMessageW(startup, BM_SETCHECK, status.launch_at_sign_in ? BST_CHECKED : BST_UNCHECKED, 0);
+        check_if_changed(fullscreen, status.play_during_fullscreen);
+        check_if_changed(startup, status.launch_at_sign_in);
     }
 
     void issue(const Request& request) {
@@ -388,6 +654,10 @@ struct Gui::Impl {
         case choose_id: choose_clip(); break;
         case display_id:
         case fit_id:
+            if (notification == CBN_SELCHANGE || notification == CBN_DROPDOWN ||
+                notification == CBN_CLOSEUP || notification == CBN_SETFOCUS || notification == CBN_KILLFOCUS) {
+                InvalidateRect(id == display_id ? display_select : fit_select, nullptr, FALSE);
+            }
             if (notification == CBN_SELCHANGE) {
                 draft = true;
                 update_state();
@@ -402,10 +672,12 @@ struct Gui::Impl {
         case stop_id:
             if (can_stop()) command(Command::stop);
             break;
-        case startup_id: {
+        case startup_id:
+        case fullscreen_id: {
+            const bool at_sign_in = id == startup_id;
             Request request;
-            request.command = Command::startup;
-            request.enabled = SendMessageW(startup, BM_GETCHECK, 0, 0) == BST_CHECKED;
+            request.command = at_sign_in ? Command::startup : Command::play_during_fullscreen;
+            request.enabled = SendMessageW(at_sign_in ? startup : fullscreen, BM_GETCHECK, 0, 0) == BST_CHECKED;
             issue(request);
             break;
         }
@@ -419,19 +691,57 @@ struct Gui::Impl {
         switch (message) {
         case WM_SIZE: layout(); return 0;
         case WM_GETMINMAXINFO: minimum_size(*reinterpret_cast<MINMAXINFO*>(lparam)); return 0;
+        case WM_SETTINGCHANGE:
+        case WM_SYSCOLORCHANGE:
+        case WM_THEMECHANGED: update_theme(); break;
         case WM_DPICHANGED: {
             dpi = HIWORD(wparam);
-            if (title) change_fonts();
+            if (clip) change_fonts();
             const auto& area = *reinterpret_cast<RECT*>(lparam);
             SetWindowPos(window, nullptr, area.left, area.top, area.right - area.left, area.bottom - area.top,
                          SWP_NOACTIVATE | SWP_NOZORDER);
             return 0;
         }
-        case WM_CTLCOLORSTATIC: {
-            const HDC dc = reinterpret_cast<HDC>(wparam);
-            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
-            SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
-            return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+        case WM_ERASEBKGND: return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT paint{};
+            const auto dc = BeginPaint(window, &paint);
+            paint_background(dc);
+            EndPaint(window, &paint);
+            return 0;
+        }
+        case WM_PRINTCLIENT: paint_background(reinterpret_cast<HDC>(wparam)); return 0;
+        case WM_CTLCOLORSTATIC:
+            return color_static(reinterpret_cast<HDC>(wparam), reinterpret_cast<HWND>(lparam));
+        case WM_CTLCOLORLISTBOX:
+            if (!high_contrast) {
+                const auto dc = reinterpret_cast<HDC>(wparam);
+                SetBkColor(dc, field);
+                SetTextColor(dc, text_color);
+                return reinterpret_cast<LRESULT>(field_brush);
+            }
+            break;
+        case WM_MEASUREITEM: {
+            auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);
+            if (item.CtlType != ODT_COMBOBOX) break;
+            item.itemHeight = px(29);
+            return TRUE;
+        }
+        case WM_DRAWITEM: {
+            const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(lparam);
+            if (item.CtlType != ODT_COMBOBOX) break;
+            draw_combo_item(item);
+            return TRUE;
+        }
+        case WM_NOTIFY: {
+            const auto& notice = *reinterpret_cast<NMHDR*>(lparam);
+            if (high_contrast || notice.code != NM_CUSTOMDRAW) break;
+            if (notice.hwndFrom != choose && notice.hwndFrom != toggle && notice.hwndFrom != stop &&
+                notice.hwndFrom != apply && notice.hwndFrom != fullscreen && notice.hwndFrom != startup) break;
+            const auto& item = *reinterpret_cast<NMCUSTOMDRAW*>(lparam);
+            if (item.dwDrawStage != CDDS_PREPAINT) break;
+            draw_button(item);
+            return CDRF_SKIPDEFAULT;
         }
         case WM_COMMAND: on_command(LOWORD(wparam), HIWORD(wparam)); return 0;
         case WM_DROPFILES: drop_clip(reinterpret_cast<HDROP>(wparam)); return 0;
@@ -475,17 +785,20 @@ struct Gui::Impl {
     std::function<Response(const Request&)> execute;
     HWND window{};
     HICON tray_icon{};
+    HICON header_icon{};
     UINT dpi{USER_DEFAULT_SCREEN_DPI};
     HFONT font{};
     HFONT title_font{};
+    HBRUSH background_brush{}, panel_brush{}, field_brush{};
     Status status;
     std::vector<Display> monitors;
     std::wstring action_error;
     bool draft{};
     bool tray_version4{};
-    HWND title{}, state{}, clip{}, choose{}, drop_hint{};
+    bool high_contrast{};
+    HWND state{}, clip{}, reason{}, choose{}, drop_hint{};
     HWND display_label{}, display_select{}, fit_label{}, fit_select{};
-    HWND toggle{}, stop{}, apply{}, startup{}, error_label{};
+    HWND toggle{}, stop{}, apply{}, fullscreen{}, startup{}, error_label{};
 };
 
 Gui::Gui(HINSTANCE instance, std::function<Response(const Request&)> execute)
