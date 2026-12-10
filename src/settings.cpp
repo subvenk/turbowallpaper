@@ -42,7 +42,13 @@ Settings load_settings(const std::filesystem::path& path) {
         (fit != "fill" && fit != "contain") || (playback != 0 && playback != 1)) {
         throw std::runtime_error("TurboWallpaper settings could not be read.");
     }
-    return {wide(clip), wide(display), fit == "fill" ? Fit::fill : Fit::contain, playback == 1};
+    // Older settings files end after the playback field and default to pausing in fullscreen.
+    bool play_during_fullscreen{};
+    if (!(file >> std::ws).eof() &&
+        (!(file >> play_during_fullscreen) || !(file >> std::ws).eof())) {
+        throw std::runtime_error("TurboWallpaper settings could not be read.");
+    }
+    return {wide(clip), wide(display), fit == "fill" ? Fit::fill : Fit::contain, playback == 1, play_during_fullscreen};
 }
 
 void save_settings(const std::filesystem::path& path, const Settings& settings) {
@@ -50,7 +56,8 @@ void save_settings(const std::filesystem::path& path, const Settings& settings) 
     contents << "TurboWallpaper 1\n" << std::quoted(utf8(settings.clip.native())) << '\n'
              << std::quoted(utf8(settings.display_id)) << '\n'
              << (settings.fit == Fit::fill ? "fill" : "contain") << '\n'
-             << (settings.play_on_start ? 1 : 0) << '\n';
+             << (settings.play_on_start ? 1 : 0) << '\n'
+             << settings.play_during_fullscreen << '\n';
 
     std::filesystem::create_directories(path.parent_path());
     auto temporary = path;

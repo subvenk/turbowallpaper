@@ -27,6 +27,8 @@ if ($before.playback -ne 'stopped') {
 }
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ("turbo-invalid-" + [guid]::NewGuid() + ".mp4")
 [IO.File]::WriteAllText($fixture, 'This file is not an MP4.')
+$originalFullscreenPreference = if ($before.play_during_fullscreen) { 'on' } else { 'off' }
+$changedFullscreenPreference = $false
 try {
     Invoke-Turbo @('set', $fixture, '--display', "$Display") 1
     $failed = Read-Playback
@@ -56,6 +58,17 @@ try {
         throw 'Frames continued after pause.'
     }
 
+    $oppositeFullscreenPreference = if ($paused.play_during_fullscreen) { 'off' } else { 'on' }
+    $changedFullscreenPreference = $true
+    Invoke-Turbo @('play-during-fullscreen', $oppositeFullscreenPreference)
+    $fullscreenChanged = Read-Playback
+    if ($fullscreenChanged.play_during_fullscreen -eq $paused.play_during_fullscreen -or
+        $fullscreenChanged.playback -ne 'paused') {
+        throw 'Updating the fullscreen preference should preserve a manual pause.'
+    }
+    Invoke-Turbo @('play-during-fullscreen', $originalFullscreenPreference)
+    $changedFullscreenPreference = $false
+
     Invoke-Turbo @('resume')
     Start-Sleep -Milliseconds 800
     $resumed = Read-Playback
@@ -63,8 +76,17 @@ try {
         throw 'Playback did not resume.'
     }
 } finally {
-    Invoke-Turbo @('stop')
-    Remove-Item -LiteralPath $fixture -ErrorAction SilentlyContinue
+    try {
+        if ($changedFullscreenPreference) {
+            Invoke-Turbo @('play-during-fullscreen', $originalFullscreenPreference)
+        }
+    } finally {
+        try {
+            Invoke-Turbo @('stop')
+        } finally {
+            Remove-Item -LiteralPath $fixture -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 $stopped = Read-Playback

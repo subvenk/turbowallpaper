@@ -9,6 +9,7 @@ struct Settings {
     std::wstring display_id;
     Fit fit{Fit::fill};
     bool play_on_start{};
+    bool play_during_fullscreen{};
 };
 
 std::filesystem::path settings_path();

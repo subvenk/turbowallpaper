@@ -138,7 +138,8 @@ private:
     }
 
     Conditions conditions(const Display* display) const {
-        return {locked_, sleeping_, display_off_, !display, display && fullscreen_on(*display)};
+        return {locked_, sleeping_, display_off_, !display, display && fullscreen_on(*display),
+                settings_.play_during_fullscreen};
     }
 
     Response snapshot(bool include_frames = false) const {
@@ -153,6 +154,7 @@ private:
         if (display) status.display = display->number;
         status.fit = settings.fit;
         status.launch_at_sign_in = startup_;
+        status.play_during_fullscreen = settings_.play_during_fullscreen;
         if (status.playback == Playback::suspended) status.reason = suspension(blocked);
         status.last_error = last_error_;
         if (include_frames && video_) status.frames = video_->frames();
@@ -242,7 +244,11 @@ private:
                     display = selected == displays_.end() ? nullptr : &*selected;
                 }
                 if (!display) throw std::runtime_error("Select a connected display with --display or the display picker.");
-                Settings updated{local_clip(request.clip), display->id, request.fit.value_or(settings_.fit), true};
+                auto updated = settings_;
+                updated.clip = local_clip(request.clip);
+                updated.display_id = display->id;
+                updated.fit = request.fit.value_or(updated.fit);
+                updated.play_on_start = true;
                 begin(std::move(updated), *display, done, false);
                 refresh();
                 return snapshot();
@@ -278,6 +284,16 @@ private:
                 set_startup(request.enabled);
                 startup_ = request.enabled;
                 break;
+            case Command::play_during_fullscreen: {
+                if (request.enabled == settings_.play_during_fullscreen) break;
+                auto updated = settings_;
+                updated.play_during_fullscreen = request.enabled;
+                save_settings(path_, updated);
+                settings_ = std::move(updated);
+                if (pending_) pending_->settings.play_during_fullscreen = request.enabled;
+                tick();
+                break;
+            }
             case Command::exit:
                 cancel_pending();
                 video_.reset();

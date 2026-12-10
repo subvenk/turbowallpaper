@@ -17,8 +17,9 @@ function Invoke-Cli([int] $ExpectedCode, [string[]] $Arguments) {
 }
 
 $help = Invoke-Cli 0 @('--help')
-if ($help -notmatch 'set <clip\.mp4>' -or $help -notmatch 'status \[--json\]') {
-    throw "Expected usage for both set and status."
+if ($help -notmatch 'set <clip\.mp4>' -or $help -notmatch 'status \[--json\]' -or
+    $help -notmatch 'play-during-fullscreen on\|off') {
+    throw "Expected usage for set, status, and the fullscreen preference."
 }
 
 $null = Invoke-Cli 2 @('unknown')
@@ -32,14 +33,17 @@ $null = Invoke-Cli 2 @('set', 'clip.mp4', '--fit', 'stretch')
 $null = Invoke-Cli 2 @('set', 'clip.mp4', '--fit', 'fill', '--fit', 'contain')
 $null = Invoke-Cli 2 @('status', '--json', '--json')
 $null = Invoke-Cli 2 @('startup', 'maybe')
+$null = Invoke-Cli 2 @('play-during-fullscreen')
+$null = Invoke-Cli 2 @('play-during-fullscreen', 'maybe')
 
 $status = Invoke-Cli 0 @('status', '--json') | ConvertFrom-Json -AsHashtable
-foreach ($field in @('playback', 'clip', 'display', 'fit', 'launch_at_sign_in', 'frames_rendered', 'frames_dropped')) {
+foreach ($field in @('playback', 'clip', 'display', 'fit', 'launch_at_sign_in', 'play_during_fullscreen', 'frames_rendered', 'frames_dropped')) {
     if (!$status.Contains($field)) { throw "Status JSON is missing $field." }
 }
 if ($status.playback -notin @('stopped', 'loading', 'playing', 'paused', 'suspended', 'error')) {
     throw "Invalid playback state $($status.playback)."
 }
-if ($status.fit -notin @('fill', 'contain') -or $status.launch_at_sign_in -isnot [bool]) {
-    throw "Invalid fit mode or startup setting."
+if ($status.fit -notin @('fill', 'contain') -or $status.launch_at_sign_in -isnot [bool] -or
+    $status.play_during_fullscreen -isnot [bool]) {
+    throw "Invalid fit mode, startup setting, or fullscreen preference."
 }

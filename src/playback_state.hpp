@@ -13,6 +13,7 @@ struct Conditions {
     bool display_off{};
     bool display_missing{};
     bool fullscreen{};
+    bool play_during_fullscreen{};
 };
 
 constexpr std::wstring_view suspension(const Conditions& conditions) {
@@ -20,7 +21,7 @@ constexpr std::wstring_view suspension(const Conditions& conditions) {
     if (conditions.asleep) return L"System is sleeping";
     if (conditions.display_off) return L"Display is off";
     if (conditions.display_missing) return L"Selected display is disconnected";
-    if (conditions.fullscreen) return L"Fullscreen app on the selected display";
+    if (conditions.fullscreen && !conditions.play_during_fullscreen) return L"Fullscreen app on the selected display";
     return {};
 }
 
