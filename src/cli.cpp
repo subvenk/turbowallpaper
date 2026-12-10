@@ -1,0 +1,273 @@
+#include "control.hpp"
+#include "native.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <span>
+#include <utility>
+
+namespace {
+
+using namespace turbo;
+
+constexpr std::wstring_view help =
+    L"TurboWallpaper for Windows\r\n"
+    L"\r\n"
+    L"Usage: turbowallpaper <command>\r\n"
+    L"\r\n"
+    L"  set <clip.mp4> [--display <number>] [--fit fill|contain]\r\n"
+    L"      Loop a local MP4 on the selected display.\r\n"
+    L"  monitors          List the display numbers for set.\r\n"
+    L"  status [--json]   Show wallpaper and playback information.\r\n"
+    L"  pause             Pause the video and show the Windows background.\r\n"
+    L"  resume            Resume the last selected clip.\r\n"
+    L"  stop              Release playback and show the Windows background.\r\n"
+    L"  gui               Open the TurboWallpaper window.\r\n"
+    L"  startup on|off    Set whether TurboWallpaper launches at sign-in.\r\n"
+    L"  exit              Close TurboWallpaper.\r\n"
+    L"  --help            Show usage.\r\n";
+
+class UsageError final : public std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+struct Invocation {
+    Request request;
+    bool show_help{};
+    bool json{};
+};
+
+bool is_help(std::wstring_view argument) {
+    return argument == L"--help" || argument == L"-h";
+}
+
+unsigned display_number(std::wstring_view value) {
+    unsigned number{};
+    if (value.empty()) throw UsageError("Display must be a positive number. See monitors.");
+    for (const wchar_t character : value) {
+        if (character < L'0' || character > L'9') {
+            throw UsageError("Display must be a positive number. See monitors.");
+        }
+        const auto digit = static_cast<unsigned>(character - L'0');
+        if (number > (std::numeric_limits<unsigned>::max() - digit) / 10) {
+            throw UsageError("Display number is too large. See monitors.");
+        }
+        number = number * 10 + digit;
+    }
+    if (!number) throw UsageError("Display must be a positive number. See monitors.");
+    return number;
+}
+
+void parse_set(Request& request, std::span<wchar_t*> arguments) {
+    const bool literal_path = !arguments.empty() && std::wstring_view(arguments.front()) == L"--";
+    if (literal_path) arguments = arguments.subspan(1);
+    if (arguments.empty() || !*arguments.front() ||
+        (!literal_path && std::wstring_view(arguments.front()).starts_with(L"--"))) {
+        throw UsageError("set requires a clip path.");
+    }
+    for (size_t index = 1; index < arguments.size(); index += 2) {
+        const std::wstring_view option(arguments[index]);
+        if (option != L"--display" && option != L"--fit") throw UsageError("Unknown set option: " + utf8(option));
+        if (index + 1 == arguments.size()) throw UsageError("Missing value for " + utf8(option) + '.');
+        const std::wstring_view value(arguments[index + 1]);
+        if (option == L"--display") {
+            if (request.display) throw UsageError("--display can only be specified once.");
+            request.display = display_number(value);
+        } else {
+            if (request.fit) throw UsageError("--fit can only be specified once.");
+            if (value == L"fill") request.fit = Fit::fill;
+            else if (value == L"contain") request.fit = Fit::contain;
+            else throw UsageError("--fit must be fill or contain.");
+        }
+    }
+    request.clip = std::filesystem::absolute(arguments.front());
+}
+
+Invocation parse(std::span<wchar_t*> arguments) {
+    Invocation invocation;
+    if (arguments.empty() || (arguments.size() == 1 &&
+        (is_help(arguments.front()) || std::wstring_view(arguments.front()) == L"help"))) {
+        invocation.show_help = true;
+        return invocation;
+    }
+    const std::wstring_view input(arguments.front());
+    constexpr std::pair<std::wstring_view, Command> commands[] = {
+        {L"set", Command::set},
+        {L"monitors", Command::monitors},
+        {L"status", Command::status},
+        {L"pause", Command::pause},
+        {L"resume", Command::resume},
+        {L"stop", Command::stop},
+        {L"gui", Command::gui},
+        {L"startup", Command::startup},
+        {L"exit", Command::exit},
+    };
+    const auto command = std::ranges::find(commands, input, [](const auto& entry) { return entry.first; });
+    if (command == std::end(commands)) throw UsageError("Unknown command: " + utf8(input));
+    auto& request = invocation.request;
+    request.command = command->second;
+    arguments = arguments.subspan(1);
+    if (arguments.size() == 1 && is_help(arguments.front())) {
+        invocation.show_help = true;
+    } else if (request.command == Command::set) {
+        parse_set(request, arguments);
+    } else if (request.command == Command::startup) {
+        if (arguments.size() != 1) throw UsageError("startup requires on or off.");
+        const std::wstring_view value(arguments.front());
+        if (value != L"on" && value != L"off") throw UsageError("startup requires on or off.");
+        request.enabled = value == L"on";
+    } else if (request.command == Command::status && arguments.size() == 1 &&
+               std::wstring_view(arguments.front()) == L"--json") {
+        invocation.json = true;
+    } else if (!arguments.empty()) {
+        throw UsageError("Unexpected argument: " + utf8(arguments.front()));
+    }
+    return invocation;
+}
+
+void write_output(DWORD stream, std::wstring_view message) {
+    const HANDLE handle = GetStdHandle(stream);
+    if (!handle || handle == INVALID_HANDLE_VALUE) return;
+    DWORD mode{}, written{};
+    if (GetConsoleMode(handle, &mode)) {
+        WriteConsoleW(handle, message.data(), static_cast<DWORD>(message.size()), &written, nullptr);
+        return;
+    }
+    // Redirected output is UTF-8 without a BOM, including when consumed by a PowerShell pipeline.
+    const auto bytes = utf8(message);
+    WriteFile(handle, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
+}
+
+std::wstring_view playback_name(Playback playback) {
+    switch (playback) {
+    case Playback::stopped: return L"stopped";
+    case Playback::loading: return L"loading";
+    case Playback::playing: return L"playing";
+    case Playback::paused: return L"paused";
+    case Playback::suspended: return L"suspended";
+    case Playback::error: return L"error";
+    }
+    return L"unknown";
+}
+
+std::wstring_view fit_name(Fit fit) {
+    return fit == Fit::fill ? L"fill" : L"contain";
+}
+
+std::wstring json_string(std::wstring_view value) {
+    constexpr wchar_t digits[] = L"0123456789abcdef";
+    std::wstring result = L"\"";
+    for (wchar_t character : value) {
+        // Keep JSON ASCII-compatible even when a PowerShell pipeline uses a legacy code page.
+        if (character < 0x20 || character > 0x7E) {
+            result += L"\\u";
+            result += digits[(character >> 12) & 0xF];
+            result += digits[(character >> 8) & 0xF];
+            result += digits[(character >> 4) & 0xF];
+            result += digits[character & 0xF];
+        } else {
+            if (character == L'"' || character == L'\\') result += L'\\';
+            result += character;
+        }
+    }
+    result += L'"';
+    return result;
+}
+
+template <typename Number>
+std::wstring json_number(const std::optional<Number>& value) {
+    return value ? std::to_wstring(*value) : L"null";
+}
+
+std::wstring status_json(const Status& status) {
+    std::wstring result = L"{\"playback\":";
+    result += json_string(playback_name(status.playback));
+    result += L",\"clip\":" + (status.clip.empty() ? L"null" : json_string(status.clip.native()));
+    result += L",\"display\":" + json_number(status.display);
+    result += L",\"fit\":" + json_string(fit_name(status.fit));
+    result += status.launch_at_sign_in ? L",\"launch_at_sign_in\":true" : L",\"launch_at_sign_in\":false";
+    result += L",\"reason\":" + json_string(status.reason);
+    result += L",\"last_error\":" + json_string(status.last_error);
+    result += L",\"frames_rendered\":" + json_number(status.frames.rendered);
+    result += L",\"frames_dropped\":" + json_number(status.frames.dropped);
+    result += L"}\r\n";
+    return result;
+}
+
+std::wstring status_text(const Status& status) {
+    std::wstring result = L"Playback: ";
+    result += playback_name(status.playback);
+    if (!status.reason.empty()) result += L" (" + status.reason + L")";
+    result += L"\r\n";
+    if (!status.clip.empty()) result += L"Clip: " + status.clip.native() + L"\r\n";
+    if (status.display) result += L"Display: " + std::to_wstring(*status.display) + L"\r\n";
+    result += L"Fit: ";
+    result += fit_name(status.fit);
+    result += status.launch_at_sign_in ? L"\r\nLaunch at sign-in: on\r\n" : L"\r\nLaunch at sign-in: off\r\n";
+    if (status.frames.rendered) result += L"Frames rendered: " + std::to_wstring(*status.frames.rendered) + L"\r\n";
+    if (status.frames.dropped) result += L"Frames dropped: " + std::to_wstring(*status.frames.dropped) + L"\r\n";
+    if (!status.last_error.empty()) result += L"Last error: " + status.last_error + L"\r\n";
+    return result;
+}
+
+std::wstring monitor_text(const std::vector<Display>& displays) {
+    if (displays.empty()) return L"No active displays.\r\n";
+    std::wstring result;
+    for (const auto& display : displays) {
+        const auto& bounds = display.bounds;
+        result += std::to_wstring(display.number) + L"  " + display.name + L"  ";
+        result += std::to_wstring(bounds.right - bounds.left) + L"x" + std::to_wstring(bounds.bottom - bounds.top);
+        result += L" at (" + std::to_wstring(bounds.left) + L", " + std::to_wstring(bounds.top) + L")";
+        if (display.primary) result += L"  [primary]";
+        result += L"\r\n";
+    }
+    return result;
+}
+
+int run(const Invocation& invocation) {
+    if (invocation.show_help) {
+        write_output(STD_OUTPUT_HANDLE, help);
+        return 0;
+    }
+
+    const auto command = invocation.request.command;
+    const bool start = command == Command::set || command == Command::resume ||
+                       command == Command::gui || command == Command::startup;
+    const auto response = send_request(invocation.request, start);
+    if (response.result != Result::success) {
+        write_output(STD_ERROR_HANDLE, response.error.empty() ? L"TurboWallpaper request failed.\r\n" : response.error + L"\r\n");
+        return response.result == Result::unavailable ? 3 : 1;
+    }
+
+    switch (command) {
+    case Command::monitors:
+        write_output(STD_OUTPUT_HANDLE, monitor_text(response.displays));
+        break;
+    case Command::status:
+    case Command::set:
+    case Command::pause:
+    case Command::resume:
+    case Command::stop:
+    case Command::startup:
+        write_output(STD_OUTPUT_HANDLE, invocation.json ? status_json(response.status) : status_text(response.status));
+        break;
+    case Command::gui:
+    case Command::exit:
+        break;
+    }
+    return 0;
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t** argv) {
+    try {
+        return run(parse({argv + 1, static_cast<size_t>(argc - 1)}));
+    } catch (const UsageError& error) {
+        write_output(STD_ERROR_HANDLE, wide(error.what()) + L"\r\nRun turbowallpaper --help for usage.\r\n");
+        return 2;
+    } catch (const std::exception& error) {
+        write_output(STD_ERROR_HANDLE, wide(error.what()) + L"\r\n");
+        return 1;
+    }
+}
