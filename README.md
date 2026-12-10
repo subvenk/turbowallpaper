@@ -7,6 +7,8 @@ behind the desktop icons on a chosen display, with a GUI and a PowerShell CLI.
 
 TurboWallpaper playing a video behind the Windows desktop icons.
 
+https://github.com/user-attachments/assets/c36b1a01-993c-4e59-bd59-8e4f63788bdd
+
 ## Install and use
 
 TurboWallpaper targets Windows 11 x64 with Windows Media Foundation available.
