@@ -36,6 +36,7 @@ turbowallpaper pause
 turbowallpaper resume
 turbowallpaper stop
 turbowallpaper gui
+turbowallpaper play-during-fullscreen on
 ~~~
 
 Pause returns the display to its Windows background and keeps the video position
@@ -44,10 +45,14 @@ stopped. Launch at sign-in is off by default. Enable it in the GUI or with
 turbowallpaper startup on. It restores playback at sign-in only if playback was
 active when the previous session ended.
 
-Playback suspends when Windows locks, sleeps, or turns off the display, and when
-a foreground fullscreen app covers the selected screen. It resumes when all
+Playback suspends when Windows locks, sleeps, turns off the display, or a
+foreground fullscreen app covers the selected screen. It resumes when all
 automatic pause conditions clear, provided that you did not pause or stop it
-manually.
+manually. Enable **Keep playing during fullscreen apps** in the GUI or run
+`turbowallpaper play-during-fullscreen on` to keep playing under fullscreen apps.
+Run `turbowallpaper play-during-fullscreen off` to restore the default behavior.
+The `play_during_fullscreen` field in `turbowallpaper status --json` reports
+the current preference.
 
 To uninstall, run the following command from PowerShell. This removes the app,
 Start shortcut, and sign-in entry. Your clip and saved selection stay in place.

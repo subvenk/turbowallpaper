@@ -24,6 +24,8 @@ constexpr std::wstring_view help =
     L"  stop              Release playback and show the Windows background.\r\n"
     L"  gui               Open the TurboWallpaper window.\r\n"
     L"  startup on|off    Set whether TurboWallpaper launches at sign-in.\r\n"
+    L"  play-during-fullscreen on|off\r\n"
+    L"      Keep playing when a fullscreen app covers the selected display.\r\n"
     L"  exit              Close TurboWallpaper.\r\n"
     L"  --help            Show usage.\r\n";
 
@@ -100,6 +102,7 @@ Invocation parse(std::span<wchar_t*> arguments) {
         {L"stop", Command::stop},
         {L"gui", Command::gui},
         {L"startup", Command::startup},
+        {L"play-during-fullscreen", Command::play_during_fullscreen},
         {L"exit", Command::exit},
     };
     const auto command = std::ranges::find(commands, input, [](const auto& entry) { return entry.first; });
@@ -111,10 +114,10 @@ Invocation parse(std::span<wchar_t*> arguments) {
         invocation.show_help = true;
     } else if (request.command == Command::set) {
         parse_set(request, arguments);
-    } else if (request.command == Command::startup) {
-        if (arguments.size() != 1) throw UsageError("startup requires on or off.");
+    } else if (request.command == Command::startup || request.command == Command::play_during_fullscreen) {
+        if (arguments.size() != 1) throw UsageError(utf8(input) + " requires on or off.");
         const std::wstring_view value(arguments.front());
-        if (value != L"on" && value != L"off") throw UsageError("startup requires on or off.");
+        if (value != L"on" && value != L"off") throw UsageError(utf8(input) + " requires on or off.");
         request.enabled = value == L"on";
     } else if (request.command == Command::status && arguments.size() == 1 &&
                std::wstring_view(arguments.front()) == L"--json") {
@@ -186,6 +189,7 @@ std::wstring status_json(const Status& status) {
     result += L",\"display\":" + json_number(status.display);
     result += L",\"fit\":" + json_string(fit_name(status.fit));
     result += status.launch_at_sign_in ? L",\"launch_at_sign_in\":true" : L",\"launch_at_sign_in\":false";
+    result += status.play_during_fullscreen ? L",\"play_during_fullscreen\":true" : L",\"play_during_fullscreen\":false";
     result += L",\"reason\":" + json_string(status.reason);
     result += L",\"last_error\":" + json_string(status.last_error);
     result += L",\"frames_rendered\":" + json_number(status.frames.rendered);
@@ -204,6 +208,7 @@ std::wstring status_text(const Status& status) {
     result += L"Fit: ";
     result += fit_name(status.fit);
     result += status.launch_at_sign_in ? L"\r\nLaunch at sign-in: on\r\n" : L"\r\nLaunch at sign-in: off\r\n";
+    result += status.play_during_fullscreen ? L"Play during fullscreen: on\r\n" : L"Play during fullscreen: off\r\n";
     if (status.frames.rendered) result += L"Frames rendered: " + std::to_wstring(*status.frames.rendered) + L"\r\n";
     if (status.frames.dropped) result += L"Frames dropped: " + std::to_wstring(*status.frames.dropped) + L"\r\n";
     if (!status.last_error.empty()) result += L"Last error: " + status.last_error + L"\r\n";
@@ -232,7 +237,7 @@ int run(const Invocation& invocation) {
 
     const auto command = invocation.request.command;
     const bool start = command == Command::set || command == Command::resume ||
-                       command == Command::gui || command == Command::startup;
+                       command == Command::gui || command == Command::startup || command == Command::play_during_fullscreen;
     const auto response = send_request(invocation.request, start);
     if (response.result != Result::success) {
         write_output(STD_ERROR_HANDLE, response.error.empty() ? L"TurboWallpaper request failed.\r\n" : response.error + L"\r\n");
@@ -249,6 +254,7 @@ int run(const Invocation& invocation) {
     case Command::resume:
     case Command::stop:
     case Command::startup:
+    case Command::play_during_fullscreen:
         write_output(STD_OUTPUT_HANDLE, invocation.json ? status_json(response.status) : status_text(response.status));
         break;
     case Command::gui:

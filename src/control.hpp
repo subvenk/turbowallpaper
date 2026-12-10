@@ -9,7 +9,7 @@
 
 namespace turbo {
 
-enum class Command : unsigned { status, monitors, set, pause, resume, stop, gui, startup, exit };
+enum class Command : unsigned { status, monitors, set, pause, resume, stop, gui, startup, exit, play_during_fullscreen };
 enum class Playback : unsigned { stopped, loading, playing, paused, suspended, error };
 enum class Result : unsigned { success, invalid, unavailable, failed };
 
@@ -27,6 +27,7 @@ struct Status {
     std::optional<unsigned> display;
     Fit fit{Fit::fill};
     bool launch_at_sign_in{};
+    bool play_during_fullscreen{};
     std::wstring reason;
     std::wstring last_error;
     FrameCounts frames;

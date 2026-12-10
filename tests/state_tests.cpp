@@ -23,6 +23,15 @@ void test_playback() {
     require(suspension(environment) == L"Windows session is locked", "lock should be reported before fullscreen");
     environment.locked = false;
     require(playback_state(Intent::playing, false, true, false, environment) == Playback::suspended, "an outstanding pause condition should block resume");
+    environment.play_during_fullscreen = true;
+    require(playback_state(Intent::playing, false, true, false, environment) == Playback::playing,
+            "allowing fullscreen playback should clear fullscreen suspension");
+    require(playback_state(Intent::paused, false, true, false, environment) == Playback::paused,
+            "allowing fullscreen playback should preserve a manual pause");
+    environment.display_off = true;
+    require(suspension(environment) == L"Display is off", "fullscreen preference should preserve display-off suspension");
+    environment.display_off = false;
+    environment.play_during_fullscreen = false;
     environment.fullscreen = false;
     require(playback_state(Intent::paused, false, true, false, environment) == Playback::paused, "clearing a condition should preserve manual pause");
     require(playback_state(Intent::playing, false, true, false, environment) == Playback::playing, "clearing all conditions should allow automatic resume");
@@ -55,17 +64,26 @@ void test_settings() {
         ~Cleanup() { std::error_code ignored; std::filesystem::remove(file, ignored); }
     } cleanup{file};
 
-    require(load_settings(file).clip.empty(), "settings should be optional on first launch");
-    Settings first{L"C:\\Wallpaper Collection\\枝.mp4", L"\\\\?\\DISPLAY#OLED #1", Fit::contain, true};
+    const auto defaults = load_settings(file);
+    require(defaults.clip.empty() && !defaults.play_during_fullscreen, "fullscreen playback should be opt-in on first launch");
+    std::ofstream(file, std::ios::binary) << "TurboWallpaper 1\n\"clip.mp4\"\n\"display\"\ncontain\n1\n";
+    const auto legacy = load_settings(file);
+    require(legacy.clip == L"clip.mp4" && legacy.display_id == L"display" && legacy.fit == Fit::contain &&
+            legacy.play_on_start && !legacy.play_during_fullscreen, "legacy settings should keep their fullscreen behavior");
+
+    Settings first{L"C:\\Wallpaper Collection\\枝.mp4", L"\\\\?\\DISPLAY#OLED #1", Fit::contain, true, true};
     save_settings(file, first);
     const auto loaded = load_settings(file);
     require(loaded.clip == first.clip && loaded.display_id == first.display_id &&
-            loaded.fit == Fit::contain && loaded.play_on_start, "settings should preserve the original Unicode path and display");
+            loaded.fit == Fit::contain && loaded.play_on_start && loaded.play_during_fullscreen,
+            "settings should preserve the original Unicode path, display, and playback preferences");
     first.fit = Fit::fill;
     first.play_on_start = false;
+    first.play_during_fullscreen = false;
     save_settings(file, first);
     const auto updated = load_settings(file);
-    require(updated.fit == Fit::fill && !updated.play_on_start, "replaced settings should be read on the next launch");
+    require(updated.fit == Fit::fill && !updated.play_on_start && !updated.play_during_fullscreen,
+            "replaced settings should be read on the next launch");
     std::ofstream(file, std::ios::trunc) << "invalid";
     bool rejected{};
     try {

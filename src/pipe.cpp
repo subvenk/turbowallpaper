@@ -116,7 +116,7 @@ Request decode_request(std::wstring wire) {
     int fit{};
     bool enabled{};
     if (!(input >> version >> command >> std::quoted(clip) >> display >> fit >> enabled) ||
-        version != protocol || command > static_cast<unsigned>(Command::exit) || fit < -1 || fit > 1 ||
+        version != protocol || command > static_cast<unsigned>(Command::play_during_fullscreen) || fit < -1 || fit > 1 ||
         clip.find(L'\0') != std::wstring::npos || !(input >> std::ws).eof()) {
         throw std::runtime_error("Invalid or incompatible TurboWallpaper request.");
     }
@@ -157,10 +157,12 @@ std::wstring encode(const Response& response) {
              << std::quoted(display.device) << L' ' << bounds.left << L' ' << bounds.top << L' ' << bounds.right << L' '
              << bounds.bottom << L' ' << display.primary;
     }
+    // Older clients ignore trailing fields, and older controllers omit this field.
+    wire << L' ' << status.play_during_fullscreen;
     return wire.str();
 }
 
-Response decode_response(std::wstring wire) {
+Response decode_response(std::wstring wire, Command command) {
     std::wistringstream input(std::move(wire));
     Response response;
     auto& status = response.status;
@@ -188,6 +190,14 @@ Response decode_response(std::wstring wire) {
             throw std::runtime_error("Invalid display data from TurboWallpaper.");
         }
         response.displays.push_back(std::move(item));
+    }
+    if ((input >> std::ws).eof()) {
+        if (command == Command::play_during_fullscreen) {
+            response.result = Result::unavailable;
+            response.error = L"Exit the older TurboWallpaper app, then retry with this version.";
+        }
+    } else if (!(input >> status.play_during_fullscreen) || !(input >> std::ws).eof()) {
+        throw std::runtime_error("Invalid fullscreen preference from TurboWallpaper.");
     }
     return response;
 }
@@ -221,6 +231,7 @@ Response offline(const Request& request) {
             const auto settings = load_settings(settings_path());
             response.status.clip = settings.clip;
             response.status.fit = settings.fit;
+            response.status.play_during_fullscreen = settings.play_during_fullscreen;
             if (!settings.display_id.empty()) {
                 for (const auto& display : displays()) {
                     if (display.id == settings.display_id) response.status.display = display.number;
@@ -319,7 +330,7 @@ Response send_request(const Request& request, bool start_if_missing) {
                 }
                 const auto response = receive(pipe.get(), nullptr, event.get(), 16000);
                 if (response.empty()) return transport_error(L"The TurboWallpaper controller did not respond.");
-                return decode_response(response);
+                return decode_response(response, request.command);
             }
             if (error == ERROR_FILE_NOT_FOUND && !launched) {
                 if (!start_if_missing) return offline(request);
