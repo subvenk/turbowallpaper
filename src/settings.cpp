@@ -1,0 +1,90 @@
+#include "settings.hpp"
+#include "native.hpp"
+
+#include <shlobj.h>
+#include <array>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+
+namespace turbo {
+namespace {
+
+constexpr wchar_t startup_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t startup_name[] = L"TurboWallpaper";
+
+std::wstring startup_command() {
+    std::array<wchar_t, 32768> module{};
+    const auto size = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+    check_win(size > 0 && size < module.size(), "Find the installed TurboWallpaper executable");
+    return L"\"" + std::wstring(module.data(), size) + L"\" --startup";
+}
+
+} // namespace
+
+std::filesystem::path settings_path() {
+    PWSTR folder{};
+    check(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &folder), "Find local app data");
+    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> release(folder, CoTaskMemFree);
+    return std::filesystem::path(folder) / L"TurboWallpaper" / L"settings.txt";
+}
+
+Settings load_settings(const std::filesystem::path& path) {
+    if (!std::filesystem::exists(path)) return {};
+    if (std::filesystem::file_size(path) > 256 * 1024) {
+        throw std::runtime_error("TurboWallpaper settings are too large.");
+    }
+    std::ifstream file(path, std::ios::binary);
+    std::string signature, clip, display, fit;
+    int playback{};
+    if (!std::getline(file, signature) || signature != "TurboWallpaper 1" ||
+        !(file >> std::quoted(clip) >> std::quoted(display) >> fit >> playback) ||
+        (fit != "fill" && fit != "contain") || (playback != 0 && playback != 1)) {
+        throw std::runtime_error("TurboWallpaper settings could not be read.");
+    }
+    return {wide(clip), wide(display), fit == "fill" ? Fit::fill : Fit::contain, playback == 1};
+}
+
+void save_settings(const std::filesystem::path& path, const Settings& settings) {
+    std::ostringstream contents;
+    contents << "TurboWallpaper 1\n" << std::quoted(utf8(settings.clip.native())) << '\n'
+             << std::quoted(utf8(settings.display_id)) << '\n'
+             << (settings.fit == Fit::fill ? "fill" : "contain") << '\n'
+             << (settings.play_on_start ? 1 : 0) << '\n';
+
+    std::filesystem::create_directories(path.parent_path());
+    auto temporary = path;
+    temporary += L".tmp." + std::to_wstring(GetCurrentProcessId());
+    try {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        file << contents.str();
+        file.close();
+        check_win(MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH),
+                  "Save wallpaper settings");
+    } catch (...) {
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        throw;
+    }
+}
+
+bool startup_enabled() {
+    DWORD size{};
+    return RegGetValueW(HKEY_CURRENT_USER, startup_key, startup_name, RRF_RT_REG_SZ, nullptr, nullptr, &size) == ERROR_SUCCESS;
+}
+
+void set_startup(bool enabled) {
+    if (enabled) {
+        const auto command = startup_command();
+        check(HRESULT_FROM_WIN32(RegSetKeyValueW(HKEY_CURRENT_USER, startup_key, startup_name, REG_SZ, command.c_str(),
+              static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)))), "Enable launch at sign-in");
+    } else {
+        const auto status = RegDeleteKeyValueW(HKEY_CURRENT_USER, startup_key, startup_name);
+        if (status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND) {
+            check(HRESULT_FROM_WIN32(status), "Disable launch at sign-in");
+        }
+    }
+}
+
+} // namespace turbo

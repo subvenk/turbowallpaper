@@ -18,3 +18,19 @@ target_include_directories(turbo_playback PUBLIC src)
 
 add_executable(turbo-smoke src/smoke.cpp)
 target_link_libraries(turbo-smoke PRIVATE turbo_playback)
+
+add_library(turbo_control STATIC src/pipe.cpp src/settings.cpp)
+target_link_libraries(turbo_control PUBLIC turbo_playback advapi32 shell32)
+
+add_executable(turbowallpaper src/cli.cpp)
+target_link_libraries(turbowallpaper PRIVATE turbo_control)
+
+include(CTest)
+if(BUILD_TESTING)
+    find_program(POWERSHELL_EXECUTABLE pwsh REQUIRED)
+    add_test(NAME cli COMMAND "${POWERSHELL_EXECUTABLE}" -NoProfile -File
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_tests.ps1" "$<TARGET_FILE:turbowallpaper>")
+    add_executable(turbo-state-tests tests/state_tests.cpp)
+    target_link_libraries(turbo-state-tests PRIVATE turbo_control)
+    add_test(NAME state COMMAND turbo-state-tests)
+endif()
