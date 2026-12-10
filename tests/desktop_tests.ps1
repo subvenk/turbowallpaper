@@ -28,6 +28,12 @@ if ($before.playback -ne 'stopped') {
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ("turbo-invalid-" + [guid]::NewGuid() + ".mp4")
 [IO.File]::WriteAllText($fixture, 'This file is not an MP4.')
 try {
+    Invoke-Turbo @('set', $fixture, '--display', "$Display") 1
+    $failed = Read-Playback
+    if ($failed.playback -ne 'error' -or [string]::IsNullOrEmpty($failed.last_error) -or $failed.clip -ne $before.clip) {
+        throw 'A failed first attempt should retain its diagnostic and the prior selection.'
+    }
+
     Invoke-Turbo @('set', $Clip, '--display', "$Display", '--fit', 'contain')
     $playing = Read-Playback
     if ($playing.playback -ne 'playing' -or $playing.clip -ne $Clip -or

@@ -26,6 +26,8 @@ void test_playback() {
     require(playback_state(Intent::paused, false, true, false, environment) == Playback::paused, "clearing a condition should preserve manual pause");
     require(playback_state(Intent::playing, false, true, false, environment) == Playback::playing, "clearing all conditions should allow automatic resume");
     require(playback_state(Intent::stopped, false, false, false, environment) == Playback::stopped, "automatic resume should never start a stopped clip");
+    require(playback_state(Intent::stopped, false, false, true, environment) == Playback::error, "a first-use load failure should remain visible");
+    require(playback_state(Intent::playing, false, true, true, environment) == Playback::playing, "a rejected replacement should keep the previous wallpaper playing");
 }
 
 void test_settings() {
