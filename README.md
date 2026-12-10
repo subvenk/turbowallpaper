@@ -9,10 +9,10 @@ TurboWallpaper targets Windows 11 x64 with Windows Media Foundation available.
 Use a local SDR H.264 MP4 up to 4K60. Playback is muted and loops automatically.
 Windows uses the display adapter's hardware decoder when available.
 
-Extract the Windows x64 ZIP and run the installer from PowerShell 7.
+Extract the Windows x64 ZIP and run the installer from Windows PowerShell or PowerShell 7.
 
 ~~~powershell
-pwsh -NoProfile -File .\Install-TurboWallpaper.ps1
+.\Install-TurboWallpaper.ps1
 ~~~
 
 Open **TurboWallpaper** from Start. Choose an MP4 or drop it in the window, then
@@ -49,11 +49,11 @@ a foreground fullscreen app covers the selected screen. It resumes when all
 automatic pause conditions clear, provided that you did not pause or stop it
 manually.
 
-To uninstall, run the following command from PowerShell 7. This removes the app,
+To uninstall, run the following command from PowerShell. This removes the app,
 Start shortcut, and sign-in entry. Your clip and saved selection stay in place.
 
 ~~~powershell
-pwsh -NoProfile -File "$env:LOCALAPPDATA\Programs\TurboWallpaper\Uninstall-TurboWallpaper.ps1"
+& "$env:LOCALAPPDATA\Programs\TurboWallpaper\Uninstall-TurboWallpaper.ps1"
 ~~~
 
 ## Build and verify

@@ -230,6 +230,7 @@ if (-not $shortcut) {
     $shortcut = $shell.CreateShortcut($shortcutPath)
 }
 $shortcut.TargetPath = $appPath
+$shortcut.IconLocation = "$appPath,0"
 $shortcut.WorkingDirectory = $installDirectory
 $shortcut.Description = 'Set and control your live wallpaper'
 $shortcut.Save()

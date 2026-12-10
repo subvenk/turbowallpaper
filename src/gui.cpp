@@ -1,5 +1,6 @@
 #include "gui.hpp"
 #include "native.hpp"
+#include "resource.h"
 
 #include <shellapi.h>
 #include <shobjidl.h>
@@ -70,14 +71,26 @@ struct Gui::Impl {
     }
 
     void initialize() {
-        WNDCLASSW cls{};
+        auto icon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_TURBOWALLPAPER));
+        if (!icon) icon = LoadIconW(nullptr, IDI_APPLICATION);
+        const int small_width = GetSystemMetrics(SM_CXSMICON);
+        const int small_height = GetSystemMetrics(SM_CYSMICON);
+        const auto small_icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_TURBOWALLPAPER),
+            IMAGE_ICON, small_width, small_height, LR_SHARED));
+        tray_icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_TURBOWALLPAPER_TRAY),
+            IMAGE_ICON, small_width, small_height, LR_SHARED));
+        if (!tray_icon) tray_icon = small_icon ? small_icon : icon;
+
+        WNDCLASSEXW cls{};
+        cls.cbSize = sizeof(cls);
         cls.lpfnWndProc = window_proc;
         cls.hInstance = instance;
         cls.hIcon = icon;
+        cls.hIconSm = small_icon ? small_icon : icon;
         cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         cls.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
         cls.lpszClassName = window_class;
-        if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+        if (!RegisterClassExW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
             check_win(FALSE, "Register the controls window");
         }
 
@@ -340,7 +353,7 @@ struct Gui::Impl {
         auto data = tray_data();
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = tray_message;
-        data.hIcon = icon;
+        data.hIcon = tray_icon;
         wcscpy_s(data.szTip, L"TurboWallpaper");
         if (Shell_NotifyIconW(NIM_MODIFY, &data) || Shell_NotifyIconW(NIM_ADD, &data)) {
             data.uVersion = NOTIFYICON_VERSION_4;
@@ -461,7 +474,7 @@ struct Gui::Impl {
     HINSTANCE instance{};
     std::function<Response(const Request&)> execute;
     HWND window{};
-    HICON icon{LoadIconW(nullptr, IDI_APPLICATION)};
+    HICON tray_icon{};
     UINT dpi{USER_DEFAULT_SCREEN_DPI};
     HFONT font{};
     HFONT title_font{};
