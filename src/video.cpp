@@ -8,6 +8,7 @@
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfmediaengine.h>
+#include <mfreadwrite.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -92,6 +93,23 @@ std::optional<uint64_t> frame_count(IMFMediaEngineEx* engine, MF_MEDIA_ENGINE_ST
 }
 
 } // namespace
+
+const char* video_timeout_message(const std::filesystem::path& path) {
+    ComPtr<IMFSourceReader> reader;
+    ComPtr<IMFMediaType> type;
+    GUID codec{};
+    constexpr auto first_video = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+    if (SUCCEEDED(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader)) &&
+        SUCCEEDED(reader->GetNativeMediaType(first_video, 0, &type)) &&
+        SUCCEEDED(type->GetGUID(MF_MT_SUBTYPE, &codec))) {
+        if (codec == MFVideoFormat_AV1) return "Windows could not play this AV1 video. Choose an H.264 MP4.";
+        if (codec == MFVideoFormat_HEVC || codec == MFVideoFormat_H265) {
+            return "Windows could not play this HEVC video. Choose an H.264 MP4.";
+        }
+        if (codec == MFVideoFormat_VP90) return "Windows could not play this VP9 video. Choose an H.264 MP4.";
+    }
+    return "Windows did not produce a video frame. Choose a supported SDR H.264 MP4.";
+}
 
 struct Video::Impl {
     Impl(const Display& display, Fit fit) : window(display), display(display), fit(fit) {}

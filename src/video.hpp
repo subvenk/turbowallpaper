@@ -16,6 +16,9 @@ struct FrameCounts {
     std::optional<uint64_t> dropped;
 };
 
+// Inspect the container only after a playback timeout, without starting a second decoder.
+[[nodiscard]] const char* video_timeout_message(const std::filesystem::path& path);
+
 class Video {
 public:
     Video(const std::filesystem::path& path, const Display& display, Fit fit);

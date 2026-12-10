@@ -26,7 +26,7 @@ constexpr std::wstring_view suspension(const Conditions& conditions) {
 
 constexpr Playback playback_state(Intent intent, bool loading, bool ready, bool failed, const Conditions& conditions) {
     if (loading) return Playback::loading;
-    if (intent == Intent::stopped) return Playback::stopped;
+    if (intent == Intent::stopped) return failed ? Playback::error : Playback::stopped;
     if (intent == Intent::paused) return Playback::paused;
     if (!suspension(conditions).empty()) return Playback::suspended;
     if (ready) return Playback::playing;

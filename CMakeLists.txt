@@ -13,7 +13,7 @@ add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WIN
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 
 add_library(turbo_playback STATIC src/desktop.cpp src/video.cpp)
-target_link_libraries(turbo_playback PUBLIC d3d11 dxgi dcomp mfplat mfuuid ole32 oleaut32 user32 gdi32)
+target_link_libraries(turbo_playback PUBLIC d3d11 dxgi dcomp mfplat mfreadwrite mfuuid ole32 oleaut32 user32 gdi32)
 target_include_directories(turbo_playback PUBLIC src)
 
 add_executable(turbo-smoke src/smoke.cpp)

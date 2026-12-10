@@ -204,6 +204,7 @@ private:
     void begin(Settings settings, const Display& display, Completion done, bool restore) {
         auto video = std::make_unique<Video>(local_clip(settings.clip), display, settings.fit);
         pending_.emplace(Pending{std::move(video), std::move(settings), std::move(done), GetTickCount64() + load_timeout, restore});
+        last_error_.clear();
     }
 
     void cancel_pending() {
@@ -318,7 +319,7 @@ private:
                     recovery_attempts_ = 0;
                     if (done) done(snapshot());
                 } else if (now >= pending_->expires) {
-                    throw std::runtime_error("Windows did not produce a video frame. Check that the clip is a supported H.264 MP4.");
+                    throw std::runtime_error(video_timeout_message(pending_->settings.clip));
                 }
             } catch (const std::exception& error) {
                 auto done = std::move(pending_->completed);
