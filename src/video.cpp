@@ -1,4 +1,5 @@
 #include "video.hpp"
+#include "video_layout.hpp"
 #include "native.hpp"
 
 #include <d3d10_1.h>
@@ -11,7 +12,6 @@
 #include <mfreadwrite.h>
 #include <wrl/client.h>
 
-#include <algorithm>
 #include <atomic>
 
 namespace turbo {
@@ -182,6 +182,7 @@ bool Video::prepare() {
     if (!video.events->loaded) return false;
     if (!video.engine->HasVideo()) throw std::runtime_error("The selected MP4 has no video track.");
 
+    layout(video.display, video.fit);
     HANDLE swap_chain{};
     if (FAILED(video.extended->GetVideoSwapchainHandle(&swap_chain)) || !swap_chain) return false;
     ComPtr<IDXGIDevice> dxgi;
@@ -194,7 +195,7 @@ bool Video::prepare() {
     check(video.visual->SetContent(video.surface.Get()), "Set video content");
     check(video.root->AddVisual(video.visual.Get(), TRUE, nullptr), "Add the video to the wallpaper");
     check(video.target->SetRoot(video.root.Get()), "Set wallpaper composition");
-    layout(video.display, video.fit);
+    check(video.compositor->Commit(), "Commit the wallpaper composition");
     check(video.compositor->WaitForCommitCompletion(), "Wait for the wallpaper composition");
     return true;
 }
@@ -213,24 +214,20 @@ void Video::layout(const Display& display, Fit fit) {
     video.display = display;
     video.fit = fit;
     video.window.resize(display);
-    if (!video.visual) return;
+    if (!video.events->loaded) return;
 
     DWORD width{}, height{}, aspect_x{}, aspect_y{};
     check(video.engine->GetNativeVideoSize(&width, &height), "Read the clip dimensions");
     if (!width || !height) throw std::runtime_error("The clip has no usable video size.");
     video.engine->GetVideoAspectRatio(&aspect_x, &aspect_y);
     const float aspect = aspect_x && aspect_y ? static_cast<float>(aspect_x) / aspect_y : static_cast<float>(width) / height;
-    const float screen_width = static_cast<float>(display.bounds.right - display.bounds.left);
-    const float screen_height = static_cast<float>(display.bounds.bottom - display.bounds.top);
-    const float fitted_height = fit == Fit::fill ? std::max(screen_height, screen_width / aspect)
-                                                : std::min(screen_height, screen_width / aspect);
-    const float fitted_width = fitted_height * aspect;
-    const D2D_MATRIX_3X2_F transform = {fitted_width / width, 0, 0, fitted_height / height,
-                                      (screen_width - fitted_width) / 2, (screen_height - fitted_height) / 2};
-    check(video.visual->SetTransform(transform), "Scale video to the selected display");
-    const D2D_RECT_F clip{0, 0, screen_width, screen_height};
-    check(video.root->SetClip(clip), "Clip video at the display edges");
-    check(video.compositor->Commit(), "Commit wallpaper layout");
+    const RECT destination{0, 0, display.bounds.right - display.bounds.left, display.bounds.bottom - display.bounds.top};
+    const float screen_aspect = static_cast<float>(destination.right) / destination.bottom;
+    const auto crop = source_crop(aspect, screen_aspect, fit);
+    const MFVideoNormalizedRect source{crop.left, crop.top, crop.right, crop.bottom};
+    const MFARGB black{0, 0, 0, 255};
+    // The windowless swap chain starts at 640 by 480, independent of the clip's native size.
+    check(video.extended->UpdateVideoStream(&source, &destination, &black), "Size video to the selected display");
 }
 
 void Video::play() {

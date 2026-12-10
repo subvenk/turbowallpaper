@@ -1,5 +1,6 @@
 #include "playback_state.hpp"
 #include "settings.hpp"
+#include "video_layout.hpp"
 
 #include <fstream>
 #include <iostream>
@@ -28,6 +29,22 @@ void test_playback() {
     require(playback_state(Intent::stopped, false, false, false, environment) == Playback::stopped, "automatic resume should never start a stopped clip");
     require(playback_state(Intent::stopped, false, false, true, environment) == Playback::error, "a first-use load failure should remain visible");
     require(playback_state(Intent::playing, false, true, true, environment) == Playback::playing, "a rejected replacement should keep the previous wallpaper playing");
+}
+
+void test_video_crop() {
+    using namespace turbo;
+    const auto matching = source_crop(2, 2, Fit::fill);
+    require(matching.left == 0 && matching.top == 0 && matching.right == 1 && matching.bottom == 1,
+            "matching aspect ratios should use the full source frame");
+    const auto wide = source_crop(2, 1, Fit::fill);
+    require(wide.left == 0.25f && wide.right == 0.75f && wide.top == 0 && wide.bottom == 1,
+            "fill should crop a wider source equally from both sides");
+    const auto tall = source_crop(1, 2, Fit::fill);
+    require(tall.top == 0.25f && tall.bottom == 0.75f && tall.left == 0 && tall.right == 1,
+            "fill should crop a taller source equally from top and bottom");
+    const auto fit = source_crop(1, 2, Fit::contain);
+    require(fit.left == 0 && fit.top == 0 && fit.right == 1 && fit.bottom == 1,
+            "fit should keep the entire source frame");
 }
 
 void test_settings() {
@@ -64,6 +81,7 @@ void test_settings() {
 int main() {
     try {
         test_playback();
+        test_video_crop();
         test_settings();
         return 0;
     } catch (const std::exception& error) {
