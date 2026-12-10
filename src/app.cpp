@@ -138,9 +138,8 @@ private:
     }
 
     Conditions conditions(const Display* display) const {
-        const bool allow_fullscreen = settings_.play_during_fullscreen;
-        return {locked_, sleeping_, display_off_, !display, !allow_fullscreen && display && fullscreen_on(*display),
-                allow_fullscreen};
+        return {locked_, sleeping_, display_off_, !display, display && fullscreen_on(*display),
+                settings_.play_during_fullscreen};
     }
 
     Response snapshot(bool include_frames = false) const {

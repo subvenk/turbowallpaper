@@ -12,6 +12,7 @@ namespace turbo {
 namespace {
 
 constexpr DWORD maximum_message = 256 * 1024;
+constexpr DWORD listener_count = 2;
 constexpr unsigned protocol = 1;
 
 std::wstring logon_sid(HANDLE process) {
@@ -32,9 +33,13 @@ std::wstring logon_sid(HANDLE process) {
 }
 
 struct Endpoint {
+    explicit Endpoint(std::wstring_view name = controller_pipe_name)
+        : pipe(L"\\\\.\\pipe\\" + std::wstring(name) + L"." + sid),
+          mutex(L"Local\\" + std::wstring(name) + L"." + sid) {}
+
     const std::wstring sid{logon_sid(GetCurrentProcess())};
-    const std::wstring pipe{L"\\\\.\\pipe\\TurboWallpaper." + sid};
-    const std::wstring mutex{L"Local\\TurboWallpaper." + sid};
+    const std::wstring pipe;
+    const std::wstring mutex;
 };
 
 class Security {
@@ -265,50 +270,82 @@ std::unique_ptr<Handle> claim_controller() {
 }
 
 struct PipeServer::Impl {
-    explicit Impl(Dispatch dispatch) : stopping(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
-        event(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
-        pipe(CreateNamedPipeW(endpoint.pipe.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                             PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                             1, maximum_message, maximum_message, 3000, &security.info)) {
-        check_win(static_cast<bool>(pipe), "Open the TurboWallpaper control pipe");
-        if (!stopping || !event) throw std::runtime_error("Could not start the TurboWallpaper control pipe events.");
-        worker = std::thread([this, dispatch = std::move(dispatch)] {
-            while (WaitForSingleObject(stopping.get(), 0) == WAIT_TIMEOUT) {
-                if (!connect(pipe.get(), stopping.get(), event.get())) break;
-                const auto message = receive(pipe.get(), stopping.get(), event.get(), 3000);
-                if (!message.empty()) {
-                    Response response;
-                    try {
-                        response = dispatch(decode_request(message), stopping.get());
-                    } catch (const std::exception& error) {
-                        response.result = Result::failed;
-                        response.error = wide(error.what());
-                    }
-                    send(pipe.get(), encode(response), stopping.get(), event.get(), 3000);
-                    // Wait for the request client to close so disconnect cannot discard an unread reply.
-                    receive(pipe.get(), stopping.get(), event.get(), 3000);
-                }
-                DisconnectNamedPipe(pipe.get());
+    struct Listener {
+        Listener(const Endpoint& endpoint, Security& security, DWORD flags)
+            : event(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+              pipe(CreateNamedPipeW(endpoint.pipe.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | flags,
+                                    PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                                    listener_count, maximum_message, maximum_message, 3000, &security.info)) {
+            check_win(static_cast<bool>(pipe), "Open the TurboWallpaper control pipe");
+            if (!event) throw std::runtime_error("Could not create the TurboWallpaper listener event.");
+        }
+
+        Handle event, pipe;
+        std::thread worker;
+    };
+
+    Impl(Dispatch dispatch, std::wstring_view name)
+        : endpoint(name), stopping(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+          listeners{Listener(endpoint, security, FILE_FLAG_FIRST_PIPE_INSTANCE), Listener(endpoint, security, 0)} {
+        if (!stopping) throw std::runtime_error("Could not create the TurboWallpaper shutdown event.");
+        try {
+            for (auto& listener : listeners) {
+                listener.worker = std::thread([this, dispatch, &listener] { listen(listener, dispatch); });
             }
-        });
+        } catch (...) {
+            stop();
+            throw;
+        }
     }
-    ~Impl() {
+
+    ~Impl() { stop(); }
+
+    void stop() {
         SetEvent(stopping.get());
-        worker.join();
+        for (auto& listener : listeners) {
+            if (listener.worker.joinable()) listener.worker.join();
+        }
+    }
+
+    void listen(const Listener& listener, const Dispatch& dispatch) const {
+        const auto pipe = listener.pipe.get();
+        const auto event = listener.event.get();
+        while (WaitForSingleObject(stopping.get(), 0) == WAIT_TIMEOUT) {
+            if (!connect(pipe, stopping.get(), event)) break;
+            const auto message = receive(pipe, stopping.get(), event, 3000);
+            if (!message.empty()) {
+                Response response;
+                try {
+                    response = dispatch(decode_request(message), stopping.get());
+                } catch (const std::exception& error) {
+                    response.result = Result::failed;
+                    response.error = wide(error.what());
+                }
+                send(pipe, encode(response), stopping.get(), event, 3000);
+                // Wait for the request client to close so disconnect cannot discard an unread reply.
+                receive(pipe, stopping.get(), event, 3000);
+            }
+            DisconnectNamedPipe(pipe);
+        }
     }
 
     Endpoint endpoint;
     Security security{endpoint};
-    Handle stopping, event, pipe;
-    std::thread worker;
+    Handle stopping;
+    std::array<Listener, listener_count> listeners;
 };
 
-PipeServer::PipeServer(Dispatch dispatch) : impl_(std::make_unique<Impl>(std::move(dispatch))) {}
+PipeServer::PipeServer(Dispatch dispatch, std::wstring_view name)
+    : impl_(std::make_unique<Impl>(std::move(dispatch), name)) {}
 PipeServer::~PipeServer() = default;
 
 Response send_request(const Request& request, bool start_if_missing) {
+    return send_request(request, start_if_missing, controller_pipe_name);
+}
+
+Response send_request(const Request& request, bool start_if_missing, std::wstring_view pipe_name) {
     try {
-        const Endpoint endpoint;
+        const Endpoint endpoint(pipe_name);
         const auto start = GetTickCount64();
         bool launched{};
         while (true) {

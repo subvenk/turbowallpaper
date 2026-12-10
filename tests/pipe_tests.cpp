@@ -1,0 +1,80 @@
+#include "pipe.hpp"
+#include "native.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <iostream>
+#include <utility>
+
+namespace {
+
+void require(bool value, const char* message) {
+    if (!value) throw std::runtime_error(message);
+}
+
+void test_overlapping_requests() {
+    using namespace std::chrono_literals;
+    using namespace turbo;
+
+    const auto name = L"TurboWallpaper.Test." + std::to_wstring(GetCurrentProcessId());
+    const Handle loading(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    const Handle finish_load(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    require(loading && finish_load, "create pipe test events");
+    std::atomic_bool play_during_fullscreen{};
+    const PipeServer server([&](const Request& request, HANDLE stopping) {
+        Response response;
+        response.status.playback = Playback::loading;
+        if (request.command == Command::set) {
+            check_win(SetEvent(loading.get()), "Signal that the first request is loading");
+            const HANDLE events[]{finish_load.get(), stopping};
+            require(WaitForMultipleObjects(2, events, FALSE, 8000) == WAIT_OBJECT_0, "first request was not released");
+            response.status.playback = Playback::playing;
+        } else if (request.command == Command::play_during_fullscreen) {
+            play_during_fullscreen = request.enabled;
+        }
+        response.status.play_during_fullscreen = play_during_fullscreen;
+        return response;
+    }, name);
+
+    auto set = std::async(std::launch::async, [&] {
+        Request request;
+        request.command = Command::set;
+        return send_request(request, false, name);
+    });
+    require(WaitForSingleObject(loading.get(), 3000) == WAIT_OBJECT_0, "first request did not reach the controller");
+
+    auto quick = std::async(std::launch::async, [&] {
+        Request toggle;
+        toggle.command = Command::play_during_fullscreen;
+        toggle.enabled = true;
+        const auto updated = send_request(toggle, false, name);
+        const auto status = send_request(Request{}, false, name);
+        return std::pair(updated, status);
+    });
+    const bool quick_finished = quick.wait_for(3s) == std::future_status::ready;
+    const bool set_still_loading = set.wait_for(0s) == std::future_status::timeout;
+    check_win(SetEvent(finish_load.get()), "Release the first request");
+    const auto first = set.get();
+    const auto [updated, status] = quick.get();
+
+    require(quick_finished && set_still_loading, "toggle and status should finish while the first request is pending");
+    require(updated.result == Result::success && updated.status.play_during_fullscreen,
+            "the toggle should round trip through a second pipe instance");
+    require(status.result == Result::success && status.status.play_during_fullscreen &&
+            status.status.playback == Playback::loading, "status should see the preference and the pending load");
+    require(first.result == Result::success && first.status.playback == Playback::playing,
+            "the delayed request should still complete after the quick requests");
+}
+
+} // namespace
+
+int main() {
+    try {
+        test_overlapping_requests();
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
