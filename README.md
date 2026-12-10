@@ -3,3 +3,80 @@
 TurboWallpaper is a native Windows live wallpaper app. It plays a local video
 behind the desktop icons on a chosen display, with a GUI and a PowerShell CLI.
 
+## Install and use
+
+TurboWallpaper targets Windows 11 x64 with Windows Media Foundation available.
+Use a local SDR H.264 MP4 up to 4K60. Playback is muted and loops automatically.
+Windows uses the display adapter's hardware decoder when available.
+
+Extract the Windows x64 ZIP and run the installer from PowerShell 7.
+
+~~~powershell
+pwsh -NoProfile -File .\Install-TurboWallpaper.ps1
+~~~
+
+Open **TurboWallpaper** from Start. Choose an MP4 or drop it in the window, then
+pick the monitor to display it on. **Fill** crops to the screen. **Fit** keeps
+the entire frame in view. Closing the window leaves the controls in the
+notification area. Use **Stop** to restore the Windows background and free
+playback resources. The clip stays where you saved it.
+
+The ZIP also works as a portable app. Run TurboWallpaper.App.exe from the
+extracted folder or run its companion CLI with .\turbowallpaper.exe.
+
+## PowerShell commands
+
+After installation, open a new PowerShell session.
+
+~~~powershell
+turbowallpaper monitors
+turbowallpaper set "C:\Wallpapers\Ocean.mp4" --display 1 --fit fill
+turbowallpaper status --json
+turbowallpaper pause
+turbowallpaper resume
+turbowallpaper stop
+turbowallpaper gui
+~~~
+
+Pause returns the display to its Windows background and keeps the video position
+for the current session. Resume replays the last clip if the session has been
+stopped. Launch at sign-in is off by default. Enable it in the GUI or with
+turbowallpaper startup on. It restores playback at sign-in only if playback was
+active when the previous session ended.
+
+Playback suspends when Windows locks, sleeps, or turns off the display, and when
+a foreground fullscreen app covers the selected screen. It resumes when all
+automatic pause conditions clear, provided that you did not pause or stop it
+manually.
+
+To uninstall, run the following command from PowerShell 7. This removes the app,
+Start shortcut, and sign-in entry. Your clip and saved selection stay in place.
+
+~~~powershell
+pwsh -NoProfile -File "$env:LOCALAPPDATA\Programs\TurboWallpaper\Uninstall-TurboWallpaper.ps1"
+~~~
+
+## Build and verify
+
+Use Visual Studio 2022 or its Build Tools with Desktop development with C++ and
+a Windows SDK. Run the commands from a Developer PowerShell with CMake and
+PowerShell 7 available.
+
+~~~powershell
+cmake --preset windows-x64
+cmake --build --preset release
+ctest --preset release
+pwsh -NoProfile -File .\scripts\Package-TurboWallpaper.ps1
+~~~
+
+The ZIP is written to dist/TurboWallpaper-win-x64.zip. In an interactive
+Windows session with playback stopped, run the desktop test using an MP4 fixture.
+It checks playback, corrupt replacement handling, pause, resume, and stop.
+
+~~~powershell
+pwsh -NoProfile -File .\tests\desktop_tests.ps1 -Clip "C:\Wallpapers\Test.mp4"
+~~~
+
+TurboWallpaper uses Explorer's desktop windows to place video behind the icons.
+If the desktop layout changes after a Windows update and attachment fails, the
+app reports the error and Windows displays its normal background.

@@ -16,3 +16,9 @@ jobs:
       - run: cmake --preset windows-x64
       - run: cmake --build --preset release
       - run: ctest --preset release --no-tests=ignore
+      - run: pwsh -NoProfile -File scripts/Package-TurboWallpaper.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TurboWallpaper-win-x64
+          path: dist/TurboWallpaper-win-x64.zip
+          if-no-files-found: error
