@@ -1,0 +1,4 @@
+#include "resource.h"
+
+IDI_TURBOWALLPAPER ICON "turbowallpaper.ico"
+IDI_TURBOWALLPAPER_TRAY ICON "turbowallpaper-tray.ico"

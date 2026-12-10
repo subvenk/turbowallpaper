@@ -1,0 +1,4 @@
+#pragma once
+
+#define IDI_TURBOWALLPAPER 101
+#define IDI_TURBOWALLPAPER_TRAY 102
