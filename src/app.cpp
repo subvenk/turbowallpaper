@@ -30,6 +30,8 @@ Response failure(Result result, std::wstring error) {
 bool fullscreen_on(const Display& display) {
     const HWND foreground = GetForegroundWindow();
     if (!foreground || foreground == GetShellWindow() || IsIconic(foreground)) return false;
+    // Maximized windows can cover the entire monitor when the taskbar auto-hides.
+    if (IsZoomed(foreground) && (GetWindowLongPtrW(foreground, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) return false;
     wchar_t cls[64]{};
     GetClassNameW(foreground, cls, static_cast<int>(std::size(cls)));
     const std::wstring_view class_name(cls);
