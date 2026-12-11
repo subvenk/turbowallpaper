@@ -10,7 +10,7 @@ behind the desktop icons on a chosen display, with a GUI and a PowerShell CLI.
 The walkthrough shows how to apply and replace a wallpaper with **Choose
 video**, see it play behind the desktop icons, and drag an MP4 into the app.
 
-https://github.com/user-attachments/assets/6f99bed5-7a1b-4733-beb9-4f308c4ef6bc
+https://github.com/user-attachments/assets/4e974e5b-8335-456f-a959-5e8fd84db86c
 
 ## Install and use
 
