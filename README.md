@@ -3,10 +3,12 @@
 TurboWallpaper is a native Windows live wallpaper app. It plays a local video
 behind the desktop icons on a chosen display, with a GUI and a PowerShell CLI.
 
+**[Download TurboWallpaper for Windows x64 (ZIP)](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)**
+
 ## Demo
 
-Use **Choose video** to apply an MP4, then close the controls to see it play
-behind the desktop icons. The demo also shows how to switch to another video.
+The walkthrough shows how to apply and replace a wallpaper with **Choose
+video**, see it play behind the desktop icons, and drag an MP4 into the app.
 
 https://github.com/user-attachments/assets/6f99bed5-7a1b-4733-beb9-4f308c4ef6bc
 
