@@ -10,15 +10,46 @@ permissions:
 
 jobs:
   windows-x64:
-    runs-on: windows-2022
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
       - run: cmake --preset windows-x64
       - run: cmake --build --preset release
       - run: ctest --preset release --no-tests=ignore
       - run: pwsh -NoProfile -File scripts/Package-TurboWallpaper.ps1
+      - name: Build per-user setup
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --version=6.7.3 -y --no-progress
+          }
+          & $compiler scripts\TurboWallpaper.iss
+      - name: Test install, upgrade and uninstall on disposable runner
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = "$env:LOCALAPPDATA\Programs\TurboWallpaper"
+          $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'TurboWallpaper.lnk'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TurboWallpaper_is1'
+          $before = [Environment]::GetEnvironmentVariable('Path', 'User')
+          function Invoke-SetupTest($file) {
+            $p = Start-Process $file '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WindowStyle Hidden -PassThru -Wait
+            if ($p.ExitCode) { throw "$file exited with $($p.ExitCode)" }
+          }
+          foreach ($pass in 1,2) {
+            Invoke-SetupTest .\dist\TurboWallpaper-Setup-x64.exe
+            if (!(Test-Path $link) -or !(Test-Path $key) -or !(Test-Path "$dir\TurboWallpaper.App.exe")) { throw 'Missing installed component' }
+            $entries = [Environment]::GetEnvironmentVariable('Path', 'User').Split(';')
+            if (@($entries -eq $dir).Count -ne 1) { throw 'Expected one PATH entry' }
+            & "$dir\turbowallpaper.exe" --help
+            if ($LASTEXITCODE) { throw 'CLI failed' }
+          }
+          Invoke-SetupTest "$dir\unins000.exe"
+          if ((Test-Path $link) -or (Test-Path $key) -or (Test-Path "$dir\TurboWallpaper.App.exe") -or
+              (Test-Path "$dir\turbowallpaper.exe") -or [Environment]::GetEnvironmentVariable('Path', 'User') -ne $before) { throw 'Incomplete uninstall' }
       - uses: actions/upload-artifact@v4
         with:
           name: TurboWallpaper-win-x64
-          path: dist/TurboWallpaper-win-x64.zip
+          path: |
+            dist/TurboWallpaper-win-x64.zip
+            dist/TurboWallpaper-Setup-x64.exe
           if-no-files-found: error
