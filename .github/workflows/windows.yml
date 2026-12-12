@@ -13,7 +13,7 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
-      - run: cmake --preset windows-x64
+      - run: cmake -S . -B out/build -A x64
       - run: cmake --build --preset release
       - run: ctest --preset release --no-tests=ignore
       - run: pwsh -NoProfile -File scripts/Package-TurboWallpaper.ps1
