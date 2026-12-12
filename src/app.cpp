@@ -71,6 +71,7 @@ public:
         }
         try {
             library_ = std::make_unique<Library>(path_.parent_path(), settings_.clip);
+            library_->install_scenes(instance_);
         } catch (const std::exception& error) {
             library_error_ = wide(error.what());
         }
@@ -102,7 +103,9 @@ public:
     }
 
     int run(bool show, bool at_sign_in) {
-        gui_ = std::make_unique<Gui>(instance_, [this](const Request& request) { return execute(request, {}); });
+        gui_ = std::make_unique<Gui>(instance_,
+            [this](const Request& request) { return execute(request, {}); },
+            [this](HomePreview view) { if (video_) video_->mirror(view); });
         WTSRegisterSessionNotification(window_, NOTIFY_FOR_THIS_SESSION);
         power_ = RegisterPowerSettingNotification(window_, &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
         pipe_ = std::make_unique<PipeServer>([this](const Request& request, HANDLE stopping) {

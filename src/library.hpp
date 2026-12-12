@@ -11,6 +11,7 @@ class Library {
 public:
     explicit Library(const std::filesystem::path& dir, const std::filesystem::path& previous);
     ~Library();
+    void install_scenes(HMODULE module) noexcept;
     void applied(const std::filesystem::path& clip) noexcept;
     void status(Response& response, const std::filesystem::path& clip) noexcept;
     void execute(const Request& request, Response& response, const std::filesystem::path& active);

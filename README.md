@@ -8,13 +8,32 @@ that matches the colors of your wallpaper. Use the native app or PowerShell.
 
 ![Skyline dashboard with a wallpaper preview and recent clips](assets/skyline.png)
 
+While Home is in front, the preview shares the desktop video surface.
+Switching apps or tabs, minimizing, pausing or using high contrast brings
+back the cached still. No second video decoder runs for the preview.
+
 ## Library
+
+Open **Library**, change **Recently used** to **Built-in**, then double-click
+a scene. All eight wallpapers work offline. Each is a silent 16-second
+1080p30 H.264 loop.
+
+| Landscapes | Cities and skies |
+| --- | --- |
+| Afterglow | Blue Hour |
+| Sakura | Solar Eclipse |
+| Lunar Peaks | Emerald Sky |
+| Golden Mist | Ultraviolet |
+
+The first launch adds the scenes without changing your current wallpaper.
+Removing a card keeps it out of the library on restart. To bring it back,
+import the MP4 from `%LOCALAPPDATA%\TurboWallpaper\Wallpapers`.
 
 Use **Import files** or **Add folder** to index local MP4s, including subfolders.
 Search by filename, double-click a card to apply it, or right-click for favorites,
 relinking and removal. Removing a card leaves the original clip untouched.
 Successful playback also adds a clip automatically. Previews and five sampled
-colors are cached locally. The example artwork below isn't bundled.
+colors are cached locally. The screenshot shows the original design mockup.
 
 ![Library showing sample wallpapers](assets/library.png)
 
@@ -57,6 +76,8 @@ https://github.com/user-attachments/assets/4e974e5b-8335-456f-a959-5e8fd84db86c
 TurboWallpaper targets Windows 11 x64 with Windows Media Foundation available.
 Use a local SDR H.264 MP4 up to 4K60. Playback is muted and loops automatically.
 Windows uses the display adapter's hardware decoder when available.
+Other codecs depend on installed Windows decoders. If playback stutters
+or colors look wrong, stop the wallpaper and try an SDR H.264 clip.
 
 1. Double-click **TurboWallpaper-Setup-x64.exe**, select **Install**, then
    **Finish**. Setup opens TurboWallpaper and adds it to Start for your account.

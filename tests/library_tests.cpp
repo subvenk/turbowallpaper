@@ -107,7 +107,7 @@ void check_library(const fs::path& dir) {
 }
 }
 
-int main() {
+int wmain(int argc, wchar_t** argv) {
     try {
         check(CoInitializeEx(nullptr, COINIT_MULTITHREADED), "Initialize COM");
         check(MFStartup(MF_VERSION), "Start Media Foundation");
@@ -120,6 +120,31 @@ int main() {
             ~Cleanup() { std::error_code ignored; fs::remove_all(dir, ignored); }
         } cleanup{dir};
         check_library(dir);
+        require(argc == 2, "Missing app executable.");
+        auto module = LoadLibraryExW(argv[1], nullptr, LOAD_LIBRARY_AS_DATAFILE);
+        require(module != nullptr, "Cannot open packaged scenes.");
+        Library scenes(dir / L"builtins", {});
+        scenes.install_scenes(module);
+        wait_for_worker(scenes, {});
+        Request list;
+        list.command = Command::library_list;
+        list.sort = L"built-in";
+        list.limit = 12;
+        Response page;
+        scenes.execute(list, page, {});
+        require(page.items.size() == 8, "Expected eight scenes.");
+        for (const auto& item : page.items) {
+            require(fs::file_size(item.clip) > 100000, "Empty scene.");
+        }
+        Request remove;
+        remove.command = Command::library_remove;
+        remove.id = page.items.front().id;
+        scenes.execute(remove, page, {});
+        scenes.install_scenes(module);
+        Response after;
+        scenes.execute(list, after, {});
+        require(after.total == 7, "Installing again restored a removed scene.");
+        FreeLibrary(module);
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what(); return 1; }
 }

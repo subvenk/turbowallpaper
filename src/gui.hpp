@@ -11,7 +11,8 @@ struct AudioFrame;
 
 class Gui {
 public:
-    Gui(HINSTANCE instance, std::function<Response(const Request&)> execute);
+    Gui(HINSTANCE instance, std::function<Response(const Request&)> execute,
+        std::function<void(HomePreview)> mirror = {});
     ~Gui();
     Gui(const Gui&) = delete;
     Gui& operator=(const Gui&) = delete;

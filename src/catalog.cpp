@@ -62,6 +62,7 @@ constexpr char columns[] = "SELECT id,path,favorite,width,height,fps,duration,co
 }
 
 Catalog::Catalog(const Path& directory, bool read_only) {
+    scenes_prefix_ = fold((directory / L"Wallpapers" / L"").lexically_normal().native());
     if (!read_only) std::filesystem::create_directories(directory);
     try {
         const auto file = directory / L"library.sqlite3";
@@ -152,17 +153,21 @@ void Catalog::list(const Request& r, Response& response) {
     const auto filter = fold(r.query);
     std::string where = "WHERE (?=0 OR favorite=1) AND instr(name,?)>0 ";
     if (r.sort == L"applied") where += "AND recent>0 ";
+    const bool scenes = r.sort == L"built-in";
+    if (scenes) where += "AND instr(normalized,?)=1 ";
     Query count(db_, ("SELECT COUNT(*) FROM clips " + where).c_str());
     count.bind(1, r.enabled);
     count.bind(2, filter);
+    if (scenes) count.bind(3, scenes_prefix_);
     count.step();
     response.total = sqlite3_column_int(count.stmt, 0);
     std::string order = r.sort == L"name" ? "name,id" : r.sort == L"added" ? "id DESC" : "recent DESC,id DESC";
     Query page(db_, (columns + where + "ORDER BY " + order + " LIMIT ? OFFSET ?").c_str());
     page.bind(1, r.enabled);
     page.bind(2, filter);
-    page.bind(3, std::min(r.limit, 256u));
-    page.bind(4, r.offset);
+    if (scenes) page.bind(3, scenes_prefix_);
+    page.bind(scenes ? 4 : 3, std::min(r.limit, 256u));
+    page.bind(scenes ? 5 : 4, r.offset);
     while (page.step()) response.items.push_back(page.read());
 }
 

@@ -21,6 +21,7 @@ public:
     std::wstring preference(std::wstring_view key);
     void preference(std::wstring_view key, std::wstring_view value);
 private:
+    std::wstring scenes_prefix_;
     std::recursive_mutex mutex_;
     sqlite3* db_{};
 };

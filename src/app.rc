@@ -2,3 +2,12 @@
 
 IDI_TURBOWALLPAPER ICON "turbowallpaper.ico"
 IDI_TURBOWALLPAPER_TRAY ICON "turbowallpaper-tray.ico"
+
+201 RCDATA "Afterglow.mp4"
+202 RCDATA "Emerald Sky.mp4"
+203 RCDATA "Blue Hour.mp4"
+204 RCDATA "Sakura.mp4"
+205 RCDATA "Solar Eclipse.mp4"
+206 RCDATA "Lunar Peaks.mp4"
+207 RCDATA "Golden Mist.mp4"
+208 RCDATA "Ultraviolet.mp4"

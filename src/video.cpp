@@ -13,6 +13,7 @@
 #include <mfreadwrite.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <atomic>
 
 namespace turbo {
@@ -132,6 +133,8 @@ struct Video::Impl {
     ComPtr<IDCompositionVisual> root;
     ComPtr<IDCompositionVisual> visual;
     ComPtr<IUnknown> surface;
+    ComPtr<IDCompositionTarget> preview;
+    HomePreview mirrored{};
     std::unique_ptr<Overlay> overlay;
     bool playing{true};
     bool visible{};
@@ -213,6 +216,7 @@ void Video::check_error() const {
 
 void Video::layout(const Display& display, Fit fit) {
     auto& video = *impl_;
+    video.mirrored = {};
     video.display = display;
     video.fit = fit;
     video.window.resize(display);
@@ -230,6 +234,64 @@ void Video::layout(const Display& display, Fit fit) {
     const MFARGB black{0, 0, 0, 255};
     // The windowless swap chain starts at 640 by 480, independent of the clip's native size.
     check(video.extended->UpdateVideoStream(&source, &destination, &black), "Size video to the selected display");
+}
+
+// Attach the existing Media Foundation surface to a second visual. The desktop
+// keeps its own tree, transform and overlay. The cached still remains underneath.
+void Video::mirror(const HomePreview& view) noexcept {
+    auto& v = *impl_;
+    const auto& r = view.bounds;
+    const float w = float(r.right - r.left), h = float(r.bottom - r.top);
+    if (!view.window || !v.visible || !v.playing || !v.surface || w <= 0 || h <= 0) {
+        v.mirrored = {};
+        if (v.preview) {
+            v.preview->SetRoot(nullptr);
+            v.preview.Reset();
+            v.compositor->Commit();
+        }
+        return;
+    }
+    if (v.mirrored.window == view.window && EqualRect(&v.mirrored.bounds, &r) &&
+        v.mirrored.radius == view.radius) return;
+    v.mirrored = view;
+    try {
+        if (!v.preview)
+            check(v.compositor->CreateTargetForHwnd(view.window, FALSE, &v.preview), "Bind Home preview");
+        ComPtr<IDCompositionVisual> container, image;
+        ComPtr<IDCompositionRectangleClip> clip;
+        check(v.compositor->CreateVisual(&container), "Create preview card");
+        check(v.compositor->CreateVisual(&image), "Create preview image");
+        check(v.compositor->CreateRectangleClip(&clip), "Create preview corners");
+        const auto& screen = v.display.bounds;
+        const float sw = float(screen.right-screen.left), sh = float(screen.bottom-screen.top);
+        const float scale = std::max(w/sw, h/sh);
+        const D2D_MATRIX_3X2_F transform{scale, 0, 0, scale, (w-sw*scale)/2, (h-sh*scale)/2};
+        check(image->SetContent(v.surface.Get()), "Mirror wallpaper");
+        check(image->SetTransform(transform), "Scale preview");
+        check(container->SetOffsetX(float(r.left)), "Position preview");
+        check(container->SetOffsetY(float(r.top)), "Position preview");
+        check(clip->SetLeft(0.f), "Clip preview");
+        check(clip->SetTop(0.f), "Clip preview");
+        check(clip->SetRight(w), "Clip preview");
+        check(clip->SetBottom(h), "Clip preview");
+        const float radius = float(view.radius);
+        clip->SetTopLeftRadiusX(radius);
+        clip->SetTopLeftRadiusY(radius);
+        clip->SetTopRightRadiusX(radius);
+        clip->SetTopRightRadiusY(radius);
+        clip->SetBottomLeftRadiusX(radius);
+        clip->SetBottomLeftRadiusY(radius);
+        clip->SetBottomRightRadiusX(radius);
+        clip->SetBottomRightRadiusY(radius);
+        check(container->SetClip(clip.Get()), "Clip preview");
+        check(container->AddVisual(image.Get(), TRUE, nullptr), "Add preview");
+        check(v.preview->SetRoot(container.Get()), "Show preview");
+        check(v.compositor->Commit(), "Commit preview");
+    } catch (...) {
+        // A preview failure must never interrupt the desktop or start a decoder.
+        v.preview.Reset();
+        v.compositor->Commit();
+    }
 }
 
 void Video::play() {
