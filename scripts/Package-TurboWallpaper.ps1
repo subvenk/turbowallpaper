@@ -16,6 +16,7 @@ $files = [ordered]@{
     'assets/readme-header.png'     = Join-Path $PSScriptRoot '..\assets\readme-header.png'
     'assets/skyline.png'           = Join-Path $PSScriptRoot '..\assets\skyline.png'
     'assets/library.png'           = Join-Path $PSScriptRoot '..\assets\library.png'
+    'assets/visualizer.png'        = Join-Path $PSScriptRoot '..\assets\visualizer.png'
 }
 foreach ($source in $files.Values) {
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {

@@ -325,13 +325,16 @@ struct AudioCapture::Impl {
                 muted = mute || scalar == 0;
                 check_volume_at = now + 100;
             }
+            UINT64 latest_time{};
             for (;;) {
                 BYTE* data{};
                 UINT32 count{};
                 DWORD flags{};
-                const auto hr = reader->GetBuffer(&data, &count, &flags, nullptr, nullptr);
+                UINT64 stamp{};
+                const auto hr = reader->GetBuffer(&data, &count, &flags, nullptr, &stamp);
                 if (hr == AUDCLNT_S_BUFFER_EMPTY) break;
                 check(hr, "Read playback audio");
+                latest_time = (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) ? 0 : stamp;
                 if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) {
                     analyzer.reset();
                     sum = 0;
@@ -355,6 +358,7 @@ struct AudioCapture::Impl {
                     options = settings;
                 }
                 auto frame = analyzer.analyze(options);
+                frame.packet_time = latest_time;
                 silent = frame.silent;
                 publish(std::move(frame));
             }

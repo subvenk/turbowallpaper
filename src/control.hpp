@@ -60,6 +60,7 @@ struct Response {
     std::wstring visual_error;
     bool overridden{}, rendering{};
     uint64_t visual_frames{};
+    unsigned packet_age_us{};
 };
 
 // The CLI calls this only after parsing. A transport failure is returned as unavailable.

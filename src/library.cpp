@@ -46,6 +46,47 @@ Library::~Library() {
     worker_.join();
 }
 
+void Library::install_scenes(HMODULE module) noexcept {
+    // Stable paths survive portable moves and MSIX package version changes.
+    // Seed once so removing a card stays effective across updates.
+    constexpr const wchar_t* names[] = { L"Afterglow", L"Emerald Sky", L"Blue Hour",
+        L"Sakura", L"Solar Eclipse", L"Lunar Peaks", L"Golden Mist", L"Ultraviolet" };
+    try {
+        constexpr auto key = L"scenes-v1";
+        if (!catalog_.preference(key).empty()) return;
+        const auto folder = cache_.parent_path() / L"Wallpapers";
+        fs::create_directories(folder);
+        for (int i = int(std::size(names)) - 1; i >= 0; --i) {
+            const auto path = folder / (std::wstring(names[i]) + L".mp4");
+            auto resource = FindResourceW(module, MAKEINTRESOURCEW(201 + i), RT_RCDATA);
+            if (!resource) throw std::runtime_error("Missing bundled wallpaper.");
+            const auto bytes = SizeofResource(module, resource);
+            const auto data = static_cast<const char*>(LockResource(LoadResource(module, resource)));
+            if (!data || !bytes) throw std::runtime_error("Cannot read bundled wallpaper.");
+            if (!fs::exists(path)) {
+                // Publish only complete clips. Never replace an existing file.
+                auto temp = path;
+                temp += L"." + std::to_wstring(GetCurrentProcessId()) + L".part";
+                HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                          FILE_ATTRIBUTE_NORMAL, nullptr);
+                check_win(file != INVALID_HANDLE_VALUE, "Create bundled wallpaper");
+                DWORD written{};
+                const bool ok = WriteFile(file, data, bytes, &written, nullptr) && written == bytes;
+                if (!CloseHandle(file) || !ok || !MoveFileW(temp.c_str(), path.c_str())) {
+                    DeleteFileW(temp.c_str());
+                    throw std::runtime_error("Cannot install bundled wallpaper.");
+                }
+            }
+            catalog_.upsert(path, false);
+            queue({path, false, true});
+        }
+        catalog_.preference(key, L"1");
+        ++revision_;
+    } catch (const std::exception& error) {
+        report(wide(error.what()));
+    }
+}
+
 void Library::report(std::wstring message) {
     std::lock_guard guard(mutex_);
     error_ = std::move(message);
@@ -78,14 +119,21 @@ void Library::applied(const Path& path) noexcept {
     } catch (const std::exception& e) { report(wide(e.what())); }
 }
 
-void Library::status(Response& response, const Path& clip) const noexcept {
+void Library::status(Response& response, const Path& clip) noexcept {
     try {
-        if (!clip.empty()) response.current = catalog_.lookup(clip);
-        std::lock_guard guard(mutex_);
-        response.revision = revision_;
-        response.processed = processed_;
-        response.importing = active_ || !queue_.empty();
-        response.library_error = error_;
+        {
+            std::lock_guard guard(mutex_);
+            response.revision = revision_;
+            response.processed = processed_;
+            response.importing = active_ || !queue_.empty();
+            response.library_error = error_;
+        }
+        if (response.revision != cached_revision_ || selection_ != clip) {
+            current_ = clip.empty() ? LibraryItem{} : catalog_.lookup(clip);
+            selection_ = clip;
+            cached_revision_ = response.revision;
+        }
+        response.current = current_;
     } catch (const std::exception& e) { response.library_error = wide(e.what()); }
 }
 
@@ -142,8 +190,12 @@ void Library::process(const Work& work, std::stop_token stop) {
     if (!item.id || stop.stop_requested()) return;
     const auto stamp = fingerprint(item.clip);
     if (!work.force && catalog_.fresh(item, stamp) && present(item.thumbnail)) return;
-    item.thumbnail.clear();
-    item.error.clear();
+    // Do not reuse stale colors or dimensions if the file was replaced.
+    const auto id = item.id;
+    const auto clip = item.clip;
+    item = {};
+    item.id = id;
+    item.clip = clip;
     try {
         if (stamp.empty()) throw std::runtime_error("Missing or unavailable file");
         analyze(item, cache_, stop);

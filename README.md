@@ -1,23 +1,70 @@
 # ![TurboWallpaper](assets/readme-header.png)
 
-TurboWallpaper is a native Windows live wallpaper app. It plays a local video
-behind the desktop icons on a chosen display, with a GUI and a PowerShell CLI.
+TurboWallpaper plays a muted local video behind your Windows desktop icons.
+Organize your clips, choose a display and add an optional music visualizer
+that matches the colors of your wallpaper. Use the native app or PowerShell.
 
 **[Download the Windows 11 x64 installer](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
 
 ![Skyline dashboard with a wallpaper preview and recent clips](assets/skyline.png)
 
+While Home is in front, the preview shares the desktop video surface.
+Switching apps or tabs, minimizing, pausing or using high contrast brings
+back the cached still. No second video decoder runs for the preview.
+
 ## Library
+
+Open **Library**, change **Recently used** to **Built-in**, then double-click
+a scene. All eight wallpapers work offline. Each is a silent 16-second
+1080p30 H.264 loop.
+
+| Landscapes | Cities and skies |
+| --- | --- |
+| Afterglow | Blue Hour |
+| Sakura | Solar Eclipse |
+| Lunar Peaks | Emerald Sky |
+| Golden Mist | Ultraviolet |
+
+The first launch adds the scenes without changing your current wallpaper.
+Removing a card keeps it out of the library on restart. To bring it back,
+import the MP4 from `%LOCALAPPDATA%\TurboWallpaper\Wallpapers`.
 
 Use **Import files** or **Add folder** to index local MP4s, including subfolders.
 Search by filename, double-click a card to apply it, or right-click for favorites,
 relinking and removal. Removing a card leaves the original clip untouched.
 Successful playback also adds a clip automatically. Previews and five sampled
-colors are cached locally. The example artwork below isn't bundled.
+colors are cached locally. The screenshot shows the original design mockup.
 
 ![Library showing sample wallpapers](assets/library.png)
 
-## Demo
+## Music visualizer
+
+Start a wallpaper, play music and turn on **Music visualizer** in the
+**Visualizer** tab. Choose **Spectrum** or **Waveform**. **Auto** samples
+five frames once per clip and keeps the colors steady. Choose a custom
+color or gradient to override them. **Bass pulse** adds a subtle glow.
+
+![Spectrum preview using the wallpaper palette](assets/visualizer.png)
+
+The controls initially edit global defaults. **Save for wallpaper** copies
+those settings to the current clip. Further edits apply to that clip.
+**Use global settings** removes its override. **Reset defaults** restores
+the default appearance and keeps the visualizer on or off as you left it.
+The preview shares the audio
+analysis with the desktop and draws over a cached still.
+
+The visualizer starts off. While enabled and playing, it analyzes the default
+Windows output locally, including other apps and notifications. It never
+uses the microphone or saves or transmits audio. Switching the default output
+reconnects capture. Muted, exclusive or protected playback may produce no
+visuals. During silence the overlay fades away. Pausing or stopping releases
+the capture stream.
+
+## Demos
+
+Spectrum and waveform with sample artwork and simulated meter data.
+
+https://github.com/user-attachments/assets/b7583552-6dbb-4eea-aaab-07e8f34b0e33
 
 This earlier version shows how to apply and replace a wallpaper with **Choose
 video**, see it play behind the desktop icons, and drag an MP4 into the app.
@@ -29,6 +76,8 @@ https://github.com/user-attachments/assets/4e974e5b-8335-456f-a959-5e8fd84db86c
 TurboWallpaper targets Windows 11 x64 with Windows Media Foundation available.
 Use a local SDR H.264 MP4 up to 4K60. Playback is muted and loops automatically.
 Windows uses the display adapter's hardware decoder when available.
+Other codecs depend on installed Windows decoders. If playback stutters
+or colors look wrong, stop the wallpaper and try an SDR H.264 clip.
 
 1. Double-click **TurboWallpaper-Setup-x64.exe**, select **Install**, then
    **Finish**. Setup opens TurboWallpaper and adds it to Start for your account.
@@ -74,6 +123,42 @@ turbowallpaper palette refresh
 
 Replace 1 with an ID from your library. Imports run in the background.
 Check `importing`, `processed` and `library_error` in JSON status for progress.
+
+### Visualizer commands
+
+~~~powershell
+turbowallpaper visualizer on
+turbowallpaper visualizer style waveform
+turbowallpaper visualizer color auto
+turbowallpaper visualizer color monochrome
+turbowallpaper visualizer color "#3478FF"
+turbowallpaper visualizer gradient "#3478FF" "#00E5FF"
+turbowallpaper visualizer bass-pulse on
+turbowallpaper visualizer position bottom-center
+turbowallpaper visualizer save
+turbowallpaper visualizer sensitivity 65
+turbowallpaper visualizer status --json
+turbowallpaper visualizer global
+turbowallpaper visualizer reset
+turbowallpaper visualizer off
+~~~
+
+Use one setting per command. Quote colors in PowerShell.
+
+| Setting | Values |
+|---|---|
+| style | spectrum or waveform |
+| sensitivity, smoothing, opacity, glow | 0–100 |
+| width, height | 10–100 and 3–50 percent of the display |
+| spacing, thickness | 0–90 percent for bars and 1–12 pixels for waves |
+| bands, fps | 32/64/128 bands and 15/30/60 FPS |
+| intensity, decay | 0–100 for bass pulse |
+| position | top, center or bottom joined by a hyphen to left, center or right |
+
+`status --json` includes a `visualizer` object with the effective settings,
+palette, device availability, rendering flag, frame count and any error.
+`packet_age_us` estimates the time from the latest audio packet timestamp
+to the overlay's presentation call returning. It excludes display scan-out.
 
 Pause returns the display to its Windows background and keeps the video position
 for the current session. Resume replays the last clip if the session has been

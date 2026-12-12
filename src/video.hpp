@@ -20,6 +20,12 @@ struct FrameCounts {
     std::optional<uint64_t> dropped;
 };
 
+struct HomePreview {
+    HWND window{};
+    RECT bounds{};
+    int radius{};
+};
+
 // Inspect the container only after a playback timeout, without starting a second decoder.
 [[nodiscard]] const char* video_timeout_message(const std::filesystem::path& path);
 
@@ -37,8 +43,9 @@ public:
     void layout(const Display& display, Fit fit);
     void play();
     void pause();
-    void visualize(const VisualSettings&, const AudioFrame&, float alpha, const Palette& colors);
+    bool visualize(const VisualSettings&, const AudioFrame&, float alpha, const Palette& colors);
     void clear_visualizer() noexcept;
+    void mirror(const HomePreview&) noexcept;
     [[nodiscard]] FrameCounts frames() const;
     [[nodiscard]] double position() const;
 

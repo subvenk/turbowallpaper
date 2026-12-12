@@ -27,6 +27,7 @@ private:
     std::unique_ptr<Handle> timer_;
     VisualSettings settings_;
     uint64_t id_{UINT64_MAX}, frames_{};
+    unsigned packet_age_us_{};
     bool overridden_{}, armed_{};
     std::wstring error_, key_;
     Palette source_{}, colors_{}, from_{}, to_{};

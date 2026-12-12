@@ -2,6 +2,7 @@
 #include "native.hpp"
 #include "settings.hpp"
 #include "visual_options.hpp"
+#include "resonance.hpp"
 
 #include <sddl.h>
 #include <array>
@@ -208,6 +209,7 @@ std::wstring encode(const Response& response) {
                << L' ' << response.overridden << L' ' << response.audio.available << L' ' << response.audio.silent
                << L' ' << response.rendering << L' ' << response.visual_frames << L' ' << std::quoted(response.visual_error);
         for (auto color : response.colors) visual << L' ' << color;
+        visual << L' ' << response.packet_age_us;
         std::wostringstream rows;
         size_t count{};
         for (const auto& item : response.items) {
@@ -274,6 +276,7 @@ Response decode_response(std::wstring wire, Command command) {
             response.visual = parse_visual(options);
             for (auto& color : response.colors)
                 if (!(input >> color)) throw std::runtime_error("Invalid visualizer palette.");
+            if (!(input >> std::ws).eof()) input >> response.packet_age_us;
         } else if (command == Command::visualizer) {
             throw std::runtime_error("Exit the older TurboWallpaper app and retry with the new version.");
         }
@@ -320,6 +323,14 @@ Response offline(const Request& request) {
                 }
             }
             response.status.launch_at_sign_in = startup_enabled();
+            const auto root = settings_path().parent_path();
+            if (std::filesystem::is_regular_file(root / L"library.sqlite3")) {
+                Catalog catalog(root, true);
+                if (!settings.clip.empty()) response.current = catalog.lookup(settings.clip);
+                Resonance effects;
+                effects.select(catalog, response.current);
+                effects.status(response);
+            }
         } catch (const std::exception& error) {
             response.status.last_error = wide(error.what());
         }

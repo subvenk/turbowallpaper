@@ -139,6 +139,20 @@ void set_text(HWND control, const std::wstring& text) {
 } // namespace
 
 struct Gui::Impl {
+    std::function<void(HomePreview)> mirror;
+
+    void sync_home() const {
+        if (!mirror) return;
+        if (page != home_id || high_contrast || !window || !IsWindowVisible(window) ||
+            IsIconic(window) || GetForegroundWindow() != window) {
+            mirror({});
+            return;
+        }
+        // Leave the compact palette below the image instead of covering it.
+        const int bottom = 66 + hero - (body < 600 && current.width ? 34 : 0);
+        mirror({window, {px(left), px(66), px(left + body), px(bottom)}, px(14)});
+    }
+
     explicit Impl(HINSTANCE app_instance, std::function<Response(const Request&)> callback)
         : instance(app_instance), execute(std::move(callback)) {}
 
@@ -219,7 +233,7 @@ struct Gui::Impl {
                      sort_id);
         if (!SetWindowSubclass(sort, combo_proc, 1, reinterpret_cast<DWORD_PTR>(this)))
             throw std::runtime_error("Style the sorting control.");
-        for (auto option : {L"Recently used", L"Name", L"Date added"})
+        for (auto option : {L"Recently used", L"Name", L"Date added", L"Built-in"})
             SendMessageW(sort, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(option));
         select_if_changed(sort, 0);
         view_all = child(L"BUTTON", L"&View all", WS_TABSTOP, library_link_id);
@@ -341,7 +355,7 @@ struct Gui::Impl {
         place(import_files, left + body - 245, 17, 120, 36, grid || page == home_id);
         place(import_folder, left + body - 117, 17, 117, 36, grid || page == home_id);
         place(search, left + 12, 78, body - 208, 24, grid);
-        place(sort, left + body - 168, 71, 168, 154, grid);
+        place(sort, left + body - 168, 71, 168, 188, grid);
         place(previous, left + body - 174, height - 99, 94, 33, grid);
         place(next, left + body - 72, height - 99, 72, 33, grid);
         EnableWindow(previous, offset > 0);
@@ -393,6 +407,7 @@ struct Gui::Impl {
             reload();
         }
         else position_cards();
+        sync_home();
         InvalidateRect(window, nullptr, FALSE);
     }
 
@@ -418,7 +433,7 @@ struct Gui::Impl {
         canvas.label(pages[page - home_id].title, rect(x, 12, w, 44), 26, ink, true);
         if (page == home_id) {
             const float image_height = static_cast<float>(hero);
-            const auto scene = rect(x, 66, w, image_height);
+            const auto scene = rect(x, 66, w, image_height - (w < 600 && current.width ? 34 : 0));
             canvas.box(scene, card, 14);
             if (!canvas.photo(current.thumbnail, scene, 14)) {
                 canvas.outline(scene, line, 14);
@@ -428,15 +443,15 @@ struct Gui::Impl {
             }
             if (current.width && !high_contrast) {
                 const float dx = w < 600 ? x + w - 121 : x + w - 107;
-                const float dy = w < 600 ? image_height + 32 : image_height + 90;
-                if (w < 600) canvas.box(rect(dx - 8, dy - 5, 121, 28), background, 14, .9f);
+                const float dy = w < 600 ? image_height + 41 : image_height + 90;
                 for (int i = 0; i < 5; ++i) {
                     Box swatch = rect(dx + 22.f * i, dy, 17, 17);
                     canvas.box(swatch, skyline::color(current.palette[i]), 8.5f);
                     canvas.outline(swatch, border, 8.5f);
                 }
             }
-            canvas.label(L"Recently used", rect(x, image_height + 201, w, 30), 17, ink, true);
+            canvas.label(showing_scenes ? L"Built-in wallpapers" : L"Recently used",
+                         rect(x, image_height + 201, w, 30), 17, ink, true);
             if (items.empty())
                 canvas.label(L"Applied videos will appear here.", rect(x, image_height + 242, w, 36), 15, dim);
         } else if (in_library()) {
@@ -708,9 +723,14 @@ struct Gui::Impl {
                 request.enabled = page == favorites_id;
                 request.offset = offset;
                 const auto index = SendMessageW(sort, CB_GETCURSEL, 0, 0);
-                request.sort = index == 2 ? L"added" : index == 1 ? L"name" : L"recent";
+                request.sort = index == 3 ? L"built-in" : index == 2 ? L"added" : index == 1 ? L"name" : L"recent";
             }
             auto response = execute(request);
+            showing_scenes = page == home_id && response.result == Result::success && !response.total;
+            if (showing_scenes) {
+                request.sort = L"built-in";
+                response = execute(request);
+            }
             if (response.result == Result::success && request.offset && request.offset >= response.total) {
                 offset = response.total ? ((response.total - 1) / request.limit) * request.limit : 0;
                 request.offset = offset;
@@ -754,6 +774,7 @@ struct Gui::Impl {
     }
 
     void refresh(const Response& response) {
+        sync_home();
         if (response.status.playback != status.playback || current.id != response.current.id ||
             current.thumbnail != response.current.thumbnail || response.colors != colors ||
             response.audio.available != audio.available || response.audio.silent != audio.silent) {
@@ -1040,7 +1061,10 @@ struct Gui::Impl {
                 reload();
             }
             return;
-        case library_link_id: navigate(library_id); return;
+        case library_link_id:
+            select_if_changed(sort, showing_scenes ? 3 : 0);
+            navigate(library_id);
+            return;
         case import_folder_id:
         case import_files_id: choose_clip(id); return;
         case cancel_id: command(Command::library_cancel); return;
@@ -1107,10 +1131,18 @@ struct Gui::Impl {
 
     LRESULT on_message(UINT message, WPARAM wparam, LPARAM lparam) {
         switch (message) {
+        case WM_ACTIVATE:
+            if (LOWORD(wparam) == WA_INACTIVE && mirror) mirror({});
+            else sync_home();
+            break;
         case WM_SHOWWINDOW:
+            if (!wparam && mirror) mirror({});
             if (!wparam) canvas.release();
             break;
-        case WM_SIZE: if (wparam != SIZE_MINIMIZED) layout(); return 0;
+        case WM_SIZE:
+            if (wparam != SIZE_MINIMIZED) layout();
+            else if (mirror) mirror({});
+            return 0;
         case WM_GETMINMAXINFO: minimum_size(*reinterpret_cast<MINMAXINFO*>(lparam)); return 0;
         case WM_SETTINGCHANGE:
         case WM_SYSCOLORCHANGE:
@@ -1254,6 +1286,7 @@ struct Gui::Impl {
     skyline::Canvas canvas;
     int width{}, height{}, rail{}, left{}, body{}, hero{}, columns{};
     UINT page{home_id};
+    bool showing_scenes{};
     int rows{1};
     unsigned offset{}, total{}, processed{};
     bool importing{}, selecting{};
@@ -1269,8 +1302,10 @@ struct Gui::Impl {
     HWND toggle{}, stop{}, apply{}, fullscreen{}, startup{}, error_label{};
 };
 
-Gui::Gui(HINSTANCE instance, std::function<Response(const Request&)> execute)
+Gui::Gui(HINSTANCE instance, std::function<Response(const Request&)> execute,
+         std::function<void(HomePreview)> mirror)
     : impl_(std::make_unique<Impl>(instance, std::move(execute))) {
+    impl_->mirror = std::move(mirror);
     impl_->initialize();
 }
 

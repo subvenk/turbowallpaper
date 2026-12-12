@@ -289,6 +289,7 @@ std::wstring visual_status(const Response& response) {
     out += response.audio.available ? L",\"available\":true" : L",\"available\":false";
     out += response.audio.silent ? L",\"silent\":true" : L",\"silent\":false";
     out += L",\"frames\":" + std::to_wstring(response.visual_frames);
+    out += L",\"packet_age_us\":" + (response.packet_age_us ? std::to_wstring(response.packet_age_us) : L"null");
     out += L",\"error\":" + json_string(response.visual_error);
     LibraryItem colors;
     colors.palette = response.colors;

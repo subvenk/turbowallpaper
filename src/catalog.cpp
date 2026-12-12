@@ -61,15 +61,21 @@ struct Query {
 constexpr char columns[] = "SELECT id,path,favorite,width,height,fps,duration,codec,error,thumb,palette FROM clips ";
 }
 
-Catalog::Catalog(const Path& directory) {
-    std::filesystem::create_directories(directory);
+Catalog::Catalog(const Path& directory, bool read_only) {
+    scenes_prefix_ = fold((directory / L"Wallpapers" / L"").lexically_normal().native());
+    if (!read_only) std::filesystem::create_directories(directory);
     try {
-        if (sqlite3_open16((directory / L"library.sqlite3").c_str(), &db_) != SQLITE_OK)
+        const auto file = directory / L"library.sqlite3";
+        const auto result = read_only
+            ? sqlite3_open_v2(utf8(file.native()).c_str(), &db_, SQLITE_OPEN_READONLY, nullptr)
+            : sqlite3_open16(file.c_str(), &db_);
+        if (result != SQLITE_OK)
             throw std::runtime_error("Cannot open the wallpaper library.");
         sqlite3_busy_timeout(db_, 300);
         Query version(db_, "PRAGMA user_version");
         if (!version.step() || sqlite3_column_int(version.stmt, 0) > 1)
             throw std::runtime_error("The library requires a newer TurboWallpaper.");
+        if (read_only) return;
         if (sqlite3_exec(db_, R"(
             BEGIN;
             CREATE TABLE IF NOT EXISTS clips(
@@ -147,17 +153,21 @@ void Catalog::list(const Request& r, Response& response) {
     const auto filter = fold(r.query);
     std::string where = "WHERE (?=0 OR favorite=1) AND instr(name,?)>0 ";
     if (r.sort == L"applied") where += "AND recent>0 ";
+    const bool scenes = r.sort == L"built-in";
+    if (scenes) where += "AND instr(normalized,?)=1 ";
     Query count(db_, ("SELECT COUNT(*) FROM clips " + where).c_str());
     count.bind(1, r.enabled);
     count.bind(2, filter);
+    if (scenes) count.bind(3, scenes_prefix_);
     count.step();
     response.total = sqlite3_column_int(count.stmt, 0);
     std::string order = r.sort == L"name" ? "name,id" : r.sort == L"added" ? "id DESC" : "recent DESC,id DESC";
     Query page(db_, (columns + where + "ORDER BY " + order + " LIMIT ? OFFSET ?").c_str());
     page.bind(1, r.enabled);
     page.bind(2, filter);
-    page.bind(3, std::min(r.limit, 256u));
-    page.bind(4, r.offset);
+    if (scenes) page.bind(3, scenes_prefix_);
+    page.bind(scenes ? 4 : 3, std::min(r.limit, 256u));
+    page.bind(scenes ? 5 : 4, r.offset);
     while (page.step()) response.items.push_back(page.read());
 }
 

@@ -1,5 +1,62 @@
 # TurboWallpaper releases
 
+## 0.3.0 · Resonance
+
+- Turn on **Music visualizer** to see Spectrum or Waveform react to the
+  default Windows audio output. Audio stays local. Capture starts disabled.
+- Use automatic wallpaper colors, grayscale, custom colors or gradients.
+  Add bass pulse, adjust placement and save overrides per wallpaper.
+  Reset defaults preserves the on/off switch.
+- Choose **Built-in** from the Library dropdown for eight original, silent
+  16-second 1080p30 loops. The first launch adds them without changing playback.
+- Home mirrors the playing video while in front. Inactive windows use a
+  cached still. The Visualizer tab draws audio over a still.
+- PowerShell supports visualizer controls and JSON diagnostics, including
+  saved preferences when the controller is offline.
+
+### Performance on one Windows 11 PC
+
+The 0.3 candidate used live system audio on a 2560 × 1440 desktop.
+These are 15-second process averages after warmup with controls hidden,
+fullscreen playback allowed and Spectrum set to 30 FPS when enabled.
+CPU is normalized across logical processors. GPU percentages sum matching
+engine counters. The 0.1.1 baseline is repeated for comparison.
+
+| Video and mode | CPU % | GPU 3D % | GPU decode % | Working set MiB | Overlay frames |
+|---|---:|---:|---:|---:|---:|
+| 1080p30 · 0.1.1 | 0.14 | 0.19 | 1.74 | 112 | — |
+| 1080p30 · off | 0.09 | 0.07 | 1.57 | 126 | 0 |
+| 1080p30 · on | 0.45 | 1.39 | 2.10 | 132 | 451 |
+| 1080p30 · paused | 0.01 | 0 | 0 | 126 | 0 |
+| 4K60 · 0.1.1 | 0.71 | 0.85 | 16.02 | 250 | — |
+| 4K60 · off | 1.05 | 2.26 | 24.75 | 266 | 0 |
+| 4K60 · on | 1.12 | 1.89 | 17.47 | 268 | 451 |
+| 4K60 · paused | 0 | 0 | 0 | 204 | 0 |
+
+No video drops were reported in the short benchmark matrix. Neither counter
+advanced while paused. GPU load varied between runs, especially at 4K.
+On the updated build, the latest audio packet was 7.6 ms old on average
+at overlay presentation (12.4 ms p95, 35 nonzero observations). This
+excludes display scan-out and does not measure end-to-end response.
+
+### Extended check and known limitations
+
+A 60-minute mixed-use run on the earlier candidate sampled the process
+361 times across clip switches, silence and manual adjustments. Private
+memory fluctuated from 237 to 535 MiB and ended at 298 MiB. No sustained
+increase was apparent. This run preceded the live Home preview and bundled
+scenes. A separate Home test verified motion, pause and resume.
+
+One AV1 loop reported 266 dropped frames around the time a user saw
+transient color artifacts in Chrome. CPU and memory rose and GPU decode
+activity disappeared from a spot check. The cause is unconfirmed.
+Reopening the same 1440p60 clip showed GPU decode activity and zero drops
+over 725 frames. Try SDR H.264 if AV1 playback is unstable.
+
+Silence and recovery were observed. A physical output switch was not
+confirmed. The test MSIX validates packaging only. Store certification
+and signed distribution remain pending.
+
 ## 0.2.0 · Skyline
 
 The new dashboard shows a static wallpaper preview, recently applied clips and

@@ -66,7 +66,12 @@ public:
         taskbar_created_(RegisterWindowMessageW(L"TaskbarCreated")) {
         try {
             settings_ = load_settings(path_);
+        } catch (const std::exception& error) {
+            last_error_ = wide(error.what());
+        }
+        try {
             library_ = std::make_unique<Library>(path_.parent_path(), settings_.clip);
+            library_->install_scenes(instance_);
         } catch (const std::exception& error) {
             library_error_ = wide(error.what());
         }
@@ -98,7 +103,9 @@ public:
     }
 
     int run(bool show, bool at_sign_in) {
-        gui_ = std::make_unique<Gui>(instance_, [this](const Request& request) { return execute(request, {}); });
+        gui_ = std::make_unique<Gui>(instance_,
+            [this](const Request& request) { return execute(request, {}); },
+            [this](HomePreview view) { if (video_) video_->mirror(view); });
         WTSRegisterSessionNotification(window_, NOTIFY_FOR_THIS_SESSION);
         power_ = RegisterPowerSettingNotification(window_, &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
         pipe_ = std::make_unique<PipeServer>([this](const Request& request, HANDLE stopping) {
@@ -191,6 +198,8 @@ private:
             suspension(conditions(find_display(settings_.display_id))).empty());
         effects_.status(state);
         if (gui_) gui_->refresh(state);
+        // Refreshing the visible page may have requested missing thumbnails.
+        if (library_ && !state.importing) library_->status(state, settings_.clip);
         if (state.importing || pending_ || (intent_ == Intent::playing && (video_ || recovery_attempts_ < 3))) {
             if (!timer_running_) {
                 SetTimer(window_, playback_timer, 250, nullptr);
@@ -360,6 +369,7 @@ private:
             }
             case Command::exit:
                 cancel_pending();
+                effects_.sync(video_.get(), false);
                 video_.reset();
                 intent_ = Intent::stopped;
                 KillTimer(window_, playback_timer);
@@ -374,6 +384,7 @@ private:
             result.error = wide(error.what());
         }
         refresh();
+        effects_.status(result);
         if (done) done(result);
         return result;
     }
