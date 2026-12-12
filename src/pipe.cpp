@@ -1,6 +1,7 @@
 #include "pipe.hpp"
 #include "native.hpp"
 #include "settings.hpp"
+#include "visual_options.hpp"
 
 #include <sddl.h>
 #include <array>
@@ -15,6 +16,7 @@ constexpr DWORD maximum_message = 256 * 1024;
 constexpr DWORD listener_count = 2;
 constexpr unsigned protocol = 1;
 constexpr unsigned library_protocol = 2;
+constexpr unsigned visual_protocol = 3;
 
 std::wstring logon_sid(HANDLE process) {
     HANDLE token_handle{};
@@ -110,11 +112,13 @@ bool send(HANDLE pipe, const std::wstring& value, HANDLE stopping, HANDLE event,
 std::wstring encode(const Request& request) {
     std::wostringstream wire;
     const bool extended = request.command >= Command::library_add;
-    wire << (extended ? library_protocol : protocol) << L' ' << static_cast<unsigned>(request.command) << L' '
+    const bool visual = request.command == Command::visualizer;
+    wire << (visual ? visual_protocol : extended ? library_protocol : protocol) << L' ' << static_cast<unsigned>(request.command) << L' '
          << std::quoted(request.clip.native()) << L' ' << request.display.value_or(0) << L' '
          << (request.fit ? static_cast<int>(*request.fit) : -1) << L' ' << request.enabled;
     if (extended) wire << L' ' << request.id << L' ' << request.offset << L' ' << request.limit
         << L' ' << std::quoted(request.query) << L' ' << std::quoted(request.sort);
+    if (visual) wire << L' ' << std::quoted(request.option) << L' ' << std::quoted(request.value);
     return wire.str();
 }
 
@@ -125,15 +129,18 @@ Request decode_request(std::wstring wire) {
     int fit{};
     bool enabled{};
     if (!(input >> version >> command >> std::quoted(clip) >> display >> fit >> enabled) ||
-        version != (command >= static_cast<unsigned>(Command::library_add) ? library_protocol : protocol) ||
-        command > static_cast<unsigned>(Command::palette_refresh) || fit < -1 || fit > 1 ||
+        version != (command == static_cast<unsigned>(Command::visualizer) ? visual_protocol :
+            command >= static_cast<unsigned>(Command::library_add) ? library_protocol : protocol) ||
+        command > static_cast<unsigned>(Command::visualizer) || fit < -1 || fit > 1 ||
         clip.find(L'\0') != std::wstring::npos) {
         throw std::runtime_error("Invalid or incompatible TurboWallpaper request.");
     }
     Request request;
-    if (version == library_protocol && (!(input >> request.id >> request.offset >> request.limit >>
+    if (version >= library_protocol && (!(input >> request.id >> request.offset >> request.limit >>
         std::quoted(request.query) >> std::quoted(request.sort)) || request.limit > 256))
         throw std::runtime_error("Invalid library query.");
+    if (version == visual_protocol && !(input >> std::quoted(request.option) >> std::quoted(request.value)))
+        throw std::runtime_error("Missing visualizer option.");
     if (!(input >> std::ws).eof()) throw std::runtime_error("Unexpected command fields.");
     request.command = static_cast<Command>(command);
     request.clip = clip;
@@ -195,16 +202,22 @@ std::wstring encode(const Response& response) {
         wire << L' ' << library_protocol << L' ' << response.revision << L' ' << response.importing
              << L' ' << response.processed << L' ' << std::quoted(response.library_error) << L' ' << response.total;
         write_item(wire, response.current);
+        // Send aggregate state only. Raw samples never leave the controller.
+        std::wostringstream visual;
+        visual << L' ' << visual_protocol << L' ' << std::quoted(serialize_visual(response.visual))
+               << L' ' << response.overridden << L' ' << response.audio.available << L' ' << response.audio.silent
+               << L' ' << response.rendering << L' ' << response.visual_frames << L' ' << std::quoted(response.visual_error);
+        for (auto color : response.colors) visual << L' ' << color;
         std::wostringstream rows;
         size_t count{};
         for (const auto& item : response.items) {
             std::wostringstream row;
             write_item(row, item);
-            if ((wire.view().size()+rows.view().size()+row.view().size()+16)*sizeof(wchar_t) > maximum_message) break;
+            if ((wire.view().size()+rows.view().size()+row.view().size()+visual.view().size()+16)*sizeof(wchar_t) > maximum_message) break;
             rows << row.view();
             ++count;
         }
-        wire << L' ' << count << rows.view();
+        wire << L' ' << count << rows.view() << visual.view();
     }
     return wire.str();
 }
@@ -253,6 +266,17 @@ Response decode_response(std::wstring wire, Command command) {
         response.current = read_item(input);
         if (!(input >> count) || count > 256) throw std::runtime_error("Invalid page size.");
         for (size_t i=0; i<count; ++i) response.items.push_back(read_item(input));
+        if (!(input >> std::ws).eof()) {
+            std::wstring options;
+            if (!(input >> extension >> std::quoted(options) >> response.overridden >> response.audio.available >>
+                  response.audio.silent >> response.rendering >> response.visual_frames >> std::quoted(response.visual_error))
+                  || extension != visual_protocol) throw std::runtime_error("Invalid visualizer response.");
+            response.visual = parse_visual(options);
+            for (auto& color : response.colors)
+                if (!(input >> color)) throw std::runtime_error("Invalid visualizer palette.");
+        } else if (command == Command::visualizer) {
+            throw std::runtime_error("Exit the older TurboWallpaper app and retry with the new version.");
+        }
     }
     if (command >= Command::library_add && !response.revision &&
         (response.error.empty() || response.error.find(L"incompatible") != std::wstring::npos))

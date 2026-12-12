@@ -1,5 +1,6 @@
 #include "gui.hpp"
 #include "library.hpp"
+#include "resonance.hpp"
 #include "native.hpp"
 #include "pipe.hpp"
 #include "playback_state.hpp"
@@ -110,13 +111,25 @@ public:
         refresh();
         if (show) gui_->show();
         MSG message{};
-        int received{};
-        while ((received = GetMessageW(&message, nullptr, 0, 0)) > 0) {
+        for (;;) {
+            if (const auto event = effects_.wake(); event && video_) {
+                const auto signal = MsgWaitForMultipleObjectsEx(1, &event, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                if (signal == WAIT_OBJECT_0) {
+                    effects_.render(*video_);
+                }
+                if (signal == WAIT_FAILED) return 1;
+                if (!PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) continue;
+                if (message.message == WM_QUIT) break;
+            } else {
+                const auto result = GetMessageW(&message, nullptr, 0, 0);
+                if (result < 0) return 1;
+                if (!result) break;
+            }
             if (gui_->handle_message(message)) continue;
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
-        return received < 0 ? 1 : static_cast<int>(message.wParam);
+        return static_cast<int>(message.wParam);
     }
 
 private:
@@ -165,12 +178,17 @@ private:
         status.last_error = last_error_;
         if (library_) library_->status(result, settings_.clip);
         else result.library_error = library_error_;
+        effects_.status(result);
         if (include_frames && video_) status.frames = video_->frames();
         return result;
     }
 
     void refresh() {
-        const auto state = snapshot();
+        auto state = snapshot();
+        if (library_) effects_.select(library_->db(), state.current);
+        effects_.sync(video_.get(), intent_ == Intent::playing &&
+            suspension(conditions(find_display(settings_.display_id))).empty());
+        effects_.status(state);
         if (gui_) gui_->refresh(state);
         if (state.importing || pending_ || (intent_ == Intent::playing && (video_ || recovery_attempts_ < 3))) {
             if (!timer_running_) {
@@ -237,6 +255,14 @@ private:
         Response result;
         try {
             switch (request.command) {
+            case Command::visualizer:
+                if (!library_) throw std::runtime_error("Visual settings unavailable.");
+                effects_.select(library_->db(), snapshot().current);
+                effects_.command(library_->db(), request);
+                refresh();
+                result = snapshot();
+                if (done) done(result);
+                return result;
             case Command::library_apply: {
                 if (!library_) throw std::runtime_error("Library unavailable.");
                 auto apply = request;
@@ -371,6 +397,7 @@ private:
                     intent_ = Intent::playing;
                     last_error_.clear();
                     recovery_attempts_ = 0;
+                    if (library_) effects_.select(library_->db(), snapshot().current);
                     if (done) done(snapshot());
                 } else if (now >= pending_->expires) {
                     throw std::runtime_error(video_timeout_message(pending_->settings.clip));
@@ -495,6 +522,7 @@ private:
     std::unique_ptr<PipeServer> pipe_;
     std::unique_ptr<Gui> gui_;
     std::unique_ptr<Video> video_;
+    Resonance effects_;
     std::optional<Pending> pending_;
     Intent intent_{Intent::stopped};
     std::wstring last_error_;
