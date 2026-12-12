@@ -12,8 +12,8 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 
-add_library(turbo_playback STATIC src/desktop.cpp src/video.cpp)
-target_link_libraries(turbo_playback PUBLIC d3d11 dxgi dcomp mfplat mfreadwrite mfuuid ole32 oleaut32 user32 gdi32)
+add_library(turbo_playback STATIC src/desktop.cpp src/video.cpp src/overlay.cpp)
+target_link_libraries(turbo_playback PUBLIC d2d1 d3d11 dxgi dcomp mfplat mfreadwrite mfuuid ole32 oleaut32 user32 gdi32)
 target_include_directories(turbo_playback PUBLIC src)
 
 add_executable(turbo-smoke src/smoke.cpp)
@@ -36,6 +36,9 @@ target_link_libraries(turbo-app PRIVATE turbo_control comctl32 dwmapi wtsapi32 u
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(turbo-overlay-tests tests/overlay_tests.cpp)
+    target_link_libraries(turbo-overlay-tests PRIVATE turbo_playback windowscodecs)
+    add_test(NAME overlay COMMAND turbo-overlay-tests)
     add_executable(turbo-audio-tests tests/audio_tests.cpp)
     target_link_libraries(turbo-audio-tests PRIVATE turbo_audio)
     add_test(NAME audio COMMAND turbo-audio-tests)
