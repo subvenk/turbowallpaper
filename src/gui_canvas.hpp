@@ -130,14 +130,16 @@ public:
         const auto source = bitmap->GetSize();
         const float scale = std::max((b.right - b.left) / source.width, (b.bottom - b.top) / source.height);
         const float x = (source.width - (b.right - b.left) / scale) / 2;
-        const float y = (source.height - (b.bottom - b.top) / scale) / 2;
+        // Keep the upper third in view when a widescreen image fills a shallow banner.
+        const float cropped = source.height - (b.bottom - b.top) / scale;
+        const float y = cropped * .28f;
         ComPtr<ID2D1RoundedRectangleGeometry> clip;
         ComPtr<ID2D1Layer> layer;
         if (FAILED(factory_->CreateRoundedRectangleGeometry({b, radius, radius}, &clip)) ||
             FAILED(target_->CreateLayer(&layer))) return false;
         target_->PushLayer(D2D1::LayerParameters(b, clip.Get()), layer.Get());
         target_->DrawBitmap(bitmap, b, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                            D2D1::RectF(x, y, source.width - x, source.height - y));
+                            D2D1::RectF(x, y, source.width - x, source.height - cropped + y));
         target_->PopLayer();
         return true;
     }

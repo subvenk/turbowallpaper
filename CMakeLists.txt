@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(TurboWallpaper VERSION 0.1.1 LANGUAGES CXX RC)
+project(TurboWallpaper VERSION 0.2.0 LANGUAGES CXX RC)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "TurboWallpaper requires MSVC and an x64 Windows SDK.")

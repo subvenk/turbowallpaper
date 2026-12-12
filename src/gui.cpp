@@ -358,7 +358,7 @@ struct Gui::Impl {
         rows = std::clamp((height - 227) / 155, 1, 6);
         hero = std::max(92, height - 309 - std::clamp(height / 5, 76, 182));
         for (int i = 0; i < static_cast<int>(nav.size()); ++i)
-            place(nav[i], 12, 124 + 51 * i, rail - 24, 44);
+            place(nav[i], 12, 115 + (height < 548 ? 40 : 50) * i, rail - 24, height < 548 ? 37 : 44);
         const bool home = page == home_id;
         const int y = hero + 84;
         place(clip, left, y, body - (body < 600 ? 0 : 150), 30, home);
@@ -458,7 +458,7 @@ struct Gui::Impl {
             canvas.label(L"Resample colors from the selected video.", rect(x + 20, 260, w - 40, 28), 15, dim);
         }
 
-        if (importing) canvas.label(std::format(L"Processed {}", processed), rect(17, h - 122, side - 32, 28),
+        if (importing) canvas.label(processed ? std::format(L"Processed {}", processed) : L"Reading videos\u2026", rect(17, h - 122, side - 32, 28),
                                     13, dim, true, DWRITE_TEXT_ALIGNMENT_CENTER);
         canvas.box(rect(0, h - 36, full, 1), line);
         const COLORREF lamp = high_contrast ? ink : status.playback == Playback::playing ? RGB(91, 218, 169)
@@ -533,6 +533,8 @@ struct Gui::Impl {
                 canvas.glyph(L"\uEB52", rect(w - 34, 7, 26, 26), 13, text_color);
             }
             if (active || hovered) canvas.outline(rect(1, 1, w - 2, h - 2), active ? blue : disabled_text, 10, 2);
+            if (entry.width && entry.error.empty())
+                canvas.box(rect(5, h - info + 8, 2, 12), skyline::color(entry.palette[1]), 1);
             canvas.label(entry.clip.stem().native(), rect(11, h - info + 1, w - 22, 24), 14, text_color, true);
             if (info > 31)
                 canvas.label(metadata(entry), rect(11, h - 24, w - 22, 19), 12, entry.error.empty() ? secondary_text : error_color);
@@ -543,7 +545,7 @@ struct Gui::Impl {
             const COLORREF ink = !enabled ? disabled_text : primary ? background : text_color;
             canvas.box(rect(1, 1, w - 2, h - 2), fill, 8);
             if (!primary) canvas.outline(rect(1, 1, w - 2, h - 2), border, 8);
-            const wchar_t* icon = control == choose ? L"\uE8E5" : control == stop ? L"\uE71A"
+            const wchar_t* icon = control == choose ? L"\uE8B7" : control == stop ? L"\uE71A"
                 : control == toggle ? will_pause() ? L"\uE769" : L"\uE768"
                 : control == favorite ? current.favorite ? L"\uEB52" : L"\uEB51" : nullptr;
             const bool show_icon = icon && w >= 108;
@@ -936,6 +938,7 @@ struct Gui::Impl {
 
     void show() {
         reload();
+        update_state();
         if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
         else ShowWindow(window, SW_SHOW);
         SetForegroundWindow(window);
