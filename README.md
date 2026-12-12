@@ -29,7 +29,9 @@ color or gradient to override them. **Bass pulse** adds a subtle glow.
 
 The controls initially edit global defaults. **Save for wallpaper** copies
 those settings to the current clip. Further edits apply to that clip.
-**Use global settings** removes its override. The preview shares the audio
+**Use global settings** removes its override. **Reset defaults** restores
+the default appearance and keeps the visualizer on or off as you left it.
+The preview shares the audio
 analysis with the desktop and draws over a cached still.
 
 The visualizer starts off. While enabled and playing, it analyzes the default

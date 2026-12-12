@@ -71,8 +71,13 @@ bool toggle(std::wstring_view value) {
 void set_visual_option(VisualSettings& s, std::wstring_view option, std::wstring_view value) {
     if (option == L"on" || option == L"off" || option == L"reset") {
         if (!value.empty()) throw std::invalid_argument("Unexpected visualizer argument.");
-        if (option == L"reset") s = VisualSettings{};
-        else s.enabled = toggle(option);
+        if (option == L"reset") {
+            const bool enabled = s.enabled;
+            s = VisualSettings{};
+            s.enabled = enabled;
+        } else {
+            s.enabled = toggle(option);
+        }
     } else if (option == L"bass-pulse") {
         s.bass_pulse = toggle(value);
     } else if (option == L"style") {

@@ -30,6 +30,13 @@ int main() {
             try { set_visual_option(s,opt,L"999"); return 1; } catch (const std::invalid_argument&) {}
         }
         set_visual_option(s,L"reset");
+        VisualSettings defaults;
+        defaults.enabled = true;
+        require(s == defaults);
+        require(parse_visual(serialize_visual(s)) == defaults);
+        set_visual_option(s,L"off");
+        set_visual_option(s,L"opacity",L"0");
+        set_visual_option(s,L"reset");
         require(s == VisualSettings{});
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what(); return 1; }
