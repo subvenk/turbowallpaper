@@ -2,6 +2,11 @@
 #include "native.hpp"
 
 #include <shlobj.h>
+#include <appmodel.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.ApplicationModel.h>
+#include <future>
+#include <optional>
 #include <array>
 #include <fstream>
 #include <iomanip>
@@ -12,6 +17,36 @@ namespace {
 
 constexpr wchar_t startup_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t startup_name[] = L"TurboWallpaper";
+
+bool packaged() {
+    UINT32 length{};
+    return GetCurrentPackageFullName(&length, nullptr) == ERROR_INSUFFICIENT_BUFFER;
+}
+
+// A packaged executable's path changes on updates. Let Windows own startup
+// registration. Wait on an MTA worker, never call WinRT get() on the GUI STA.
+bool packaged_startup(std::optional<bool> requested = {}) {
+    return std::async(std::launch::async, [requested] {
+        using namespace winrt::Windows::ApplicationModel;
+        try {
+            winrt::init_apartment();
+            struct Apartment { ~Apartment() { winrt::uninit_apartment(); } } apartment;
+            auto task = StartupTask::GetAsync(L"TurboWallpaperStartup").get();
+            if (!task) throw std::runtime_error("Windows could not find the TurboWallpaper startup task.");
+            if (requested) {
+                if (*requested) task.RequestEnableAsync().get();
+                else task.Disable();
+            }
+            const auto state = task.State();
+            const bool enabled = state == StartupTaskState::Enabled || state == StartupTaskState::EnabledByPolicy;
+            if (requested && enabled != *requested)
+                throw std::runtime_error("Windows blocked this change. Check Settings > Apps > Startup or your administrator's policy.");
+            return enabled;
+        } catch (const winrt::hresult_error& error) {
+            throw std::runtime_error("Windows startup task: " + winrt::to_string(error.message()));
+        }
+    }).get();
+}
 
 std::wstring startup_command() {
     std::array<wchar_t, 32768> module{};
@@ -77,11 +112,16 @@ void save_settings(const std::filesystem::path& path, const Settings& settings) 
 }
 
 bool startup_enabled() {
+    if (packaged()) return packaged_startup();
     DWORD size{};
     return RegGetValueW(HKEY_CURRENT_USER, startup_key, startup_name, RRF_RT_REG_SZ, nullptr, nullptr, &size) == ERROR_SUCCESS;
 }
 
 void set_startup(bool enabled) {
+    if (packaged()) {
+        packaged_startup(enabled);
+        return;
+    }
     if (enabled) {
         const auto command = startup_command();
         check(HRESULT_FROM_WIN32(RegSetKeyValueW(HKEY_CURRENT_USER, startup_key, startup_name, REG_SZ, command.c_str(),

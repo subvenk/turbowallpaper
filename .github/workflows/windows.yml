@@ -16,6 +16,8 @@ jobs:
       - run: cmake -S . -B out/build -A x64
       - run: cmake --build --preset release
       - run: ctest --preset release --no-tests=ignore
+      - name: Validate MSIX manifest and packaged executables
+        run: pwsh -NoProfile -File tests/store_tests.ps1
       - run: pwsh -NoProfile -File scripts/Package-TurboWallpaper.ps1
       - name: Build per-user setup
         run: |

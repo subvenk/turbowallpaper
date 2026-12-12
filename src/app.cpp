@@ -67,7 +67,11 @@ public:
         } catch (const std::exception& error) {
             last_error_ = wide(error.what());
         }
-        startup_ = startup_enabled();
+        try {
+            startup_ = startup_enabled();
+        } catch (const std::exception& error) {
+            last_error_ = wide(error.what());
+        }
         WNDCLASSW cls{};
         cls.lpfnWndProc = window_proc;
         cls.hInstance = instance_;

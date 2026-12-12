@@ -242,10 +242,10 @@ Response offline(const Request& request) {
                     if (display.id == settings.display_id) response.status.display = display.number;
                 }
             }
+            response.status.launch_at_sign_in = startup_enabled();
         } catch (const std::exception& error) {
             response.status.last_error = wide(error.what());
         }
-        response.status.launch_at_sign_in = startup_enabled();
         break;
     }
     case Command::monitors: response.displays = displays(); break;
