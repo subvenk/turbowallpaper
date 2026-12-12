@@ -1,6 +1,7 @@
 #include "video.hpp"
 #include "video_layout.hpp"
 #include "native.hpp"
+#include "overlay.hpp"
 
 #include <d3d10_1.h>
 #include <d3d11.h>
@@ -131,6 +132,7 @@ struct Video::Impl {
     ComPtr<IDCompositionVisual> root;
     ComPtr<IDCompositionVisual> visual;
     ComPtr<IUnknown> surface;
+    std::unique_ptr<Overlay> overlay;
     bool playing{true};
     bool visible{};
 };
@@ -244,6 +246,32 @@ void Video::pause() {
     video.visible = false;
     if (video.playing) check(video.engine->Pause(), "Pause the wallpaper");
     video.playing = false;
+    clear_visualizer();
+}
+
+void Video::visualize(const VisualSettings& settings, const AudioFrame& frame, float alpha, const Palette& colors) {
+    auto& video = *impl_;
+    if (!video.visible || !video.playing || !settings.enabled || !settings.opacity || alpha <= 0) {
+        clear_visualizer();
+        return;
+    }
+    try {
+        if (!video.overlay) {
+            ComPtr<IDXGIDevice> device;
+            check(video.graphics.As(&device), "Get the overlay device");
+            video.overlay = std::make_unique<Overlay>(device.Get(), video.compositor.Get(), video.visual.Get());
+        }
+        const auto& bounds = video.display.bounds;
+        video.overlay->present(static_cast<float>(bounds.right - bounds.left),
+                               static_cast<float>(bounds.bottom - bounds.top), settings, frame, alpha, colors);
+    } catch (...) {
+        clear_visualizer();
+        throw;
+    }
+}
+
+void Video::clear_visualizer() noexcept {
+    impl_->overlay.reset();
 }
 
 FrameCounts Video::frames() const {

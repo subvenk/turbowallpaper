@@ -1,6 +1,7 @@
 #pragma once
 
 #include "desktop.hpp"
+#include "models.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -8,6 +9,9 @@
 #include <optional>
 
 namespace turbo {
+
+struct VisualSettings;
+struct AudioFrame;
 
 enum class Fit { fill, contain };
 
@@ -33,6 +37,8 @@ public:
     void layout(const Display& display, Fit fit);
     void play();
     void pause();
+    void visualize(const VisualSettings&, const AudioFrame&, float alpha, const Palette& colors);
+    void clear_visualizer() noexcept;
     [[nodiscard]] FrameCounts frames() const;
     [[nodiscard]] double position() const;
 
