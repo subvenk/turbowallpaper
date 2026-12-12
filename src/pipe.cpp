@@ -2,6 +2,7 @@
 #include "native.hpp"
 #include "settings.hpp"
 #include "visual_options.hpp"
+#include "resonance.hpp"
 
 #include <sddl.h>
 #include <array>
@@ -322,6 +323,14 @@ Response offline(const Request& request) {
                 }
             }
             response.status.launch_at_sign_in = startup_enabled();
+            const auto root = settings_path().parent_path();
+            if (std::filesystem::is_regular_file(root / L"library.sqlite3")) {
+                Catalog catalog(root, true);
+                if (!settings.clip.empty()) response.current = catalog.lookup(settings.clip);
+                Resonance effects;
+                effects.select(catalog, response.current);
+                effects.status(response);
+            }
         } catch (const std::exception& error) {
             response.status.last_error = wide(error.what());
         }

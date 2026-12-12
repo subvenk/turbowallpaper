@@ -79,6 +79,7 @@ void Resonance::status(Response& response) const {
     response.packet_age_us = packet_age_us_;
     response.rendering = alpha_ > 0;
     response.colors = alpha_ ? colors_ : to_;
+    response.audio = {};
     if (audio_) {
         response.audio = audio_->snapshot();
         if (!response.audio.error.empty()) response.visual_error = response.audio.error;

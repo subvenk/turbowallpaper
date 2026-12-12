@@ -1,7 +1,8 @@
 # ![TurboWallpaper](assets/readme-header.png)
 
-TurboWallpaper is a native Windows live wallpaper app. It plays a local video
-behind the desktop icons on a chosen display, with a GUI and a PowerShell CLI.
+TurboWallpaper plays a muted local video behind your Windows desktop icons.
+Organize your clips, choose a display and add an optional music visualizer
+that matches the colors of your wallpaper. Use the native app or PowerShell.
 
 **[Download the Windows 11 x64 installer](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
 
@@ -17,7 +18,32 @@ colors are cached locally. The example artwork below isn't bundled.
 
 ![Library showing sample wallpapers](assets/library.png)
 
-## Demo
+## Music visualizer
+
+Start a wallpaper, play music and turn on **Music visualizer** in the
+**Visualizer** tab. Choose **Spectrum** or **Waveform**. **Auto** samples
+five frames once per clip and keeps the colors steady. Choose a custom
+color or gradient to override them. **Bass pulse** adds a subtle glow.
+
+![Spectrum preview using the wallpaper palette](assets/visualizer.png)
+
+The controls initially edit global defaults. **Save for wallpaper** copies
+those settings to the current clip. Further edits apply to that clip.
+**Use global settings** removes its override. The preview shares the audio
+analysis with the desktop and draws over a cached still.
+
+The visualizer starts off. While enabled and playing, it analyzes the default
+Windows output locally, including other apps and notifications. It never
+uses the microphone or saves or transmits audio. Switching the default output
+reconnects capture. Muted, exclusive or protected playback may produce no
+visuals. During silence the overlay fades away. Pausing or stopping releases
+the capture stream.
+
+## Demos
+
+Spectrum and waveform with sample artwork and simulated meter data.
+
+https://github.com/user-attachments/assets/b7583552-6dbb-4eea-aaab-07e8f34b0e33
 
 This earlier version shows how to apply and replace a wallpaper with **Choose
 video**, see it play behind the desktop icons, and drag an MP4 into the app.
@@ -74,6 +100,42 @@ turbowallpaper palette refresh
 
 Replace 1 with an ID from your library. Imports run in the background.
 Check `importing`, `processed` and `library_error` in JSON status for progress.
+
+### Visualizer commands
+
+~~~powershell
+turbowallpaper visualizer on
+turbowallpaper visualizer style waveform
+turbowallpaper visualizer color auto
+turbowallpaper visualizer color monochrome
+turbowallpaper visualizer color "#3478FF"
+turbowallpaper visualizer gradient "#3478FF" "#00E5FF"
+turbowallpaper visualizer bass-pulse on
+turbowallpaper visualizer position bottom-center
+turbowallpaper visualizer save
+turbowallpaper visualizer sensitivity 65
+turbowallpaper visualizer status --json
+turbowallpaper visualizer global
+turbowallpaper visualizer reset
+turbowallpaper visualizer off
+~~~
+
+Use one setting per command. Quote colors in PowerShell.
+
+| Setting | Values |
+|---|---|
+| style | spectrum or waveform |
+| sensitivity, smoothing, opacity, glow | 0–100 |
+| width, height | 10–100 and 3–50 percent of the display |
+| spacing, thickness | 0–90 percent for bars and 1–12 pixels for waves |
+| bands, fps | 32/64/128 bands and 15/30/60 FPS |
+| intensity, decay | 0–100 for bass pulse |
+| position | top, center or bottom joined by a hyphen to left, center or right |
+
+`status --json` includes a `visualizer` object with the effective settings,
+palette, device availability, rendering flag, frame count and any error.
+`packet_age_us` estimates the time from the latest audio packet timestamp
+to the overlay's presentation call returning. It excludes display scan-out.
 
 Pause returns the display to its Windows background and keeps the video position
 for the current session. Resume replays the last clip if the session has been

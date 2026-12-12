@@ -366,6 +366,7 @@ private:
             }
             case Command::exit:
                 cancel_pending();
+                effects_.sync(video_.get(), false);
                 video_.reset();
                 intent_ = Intent::stopped;
                 KillTimer(window_, playback_timer);
@@ -380,6 +381,7 @@ private:
             result.error = wide(error.what());
         }
         refresh();
+        effects_.status(result);
         if (done) done(result);
         return result;
     }

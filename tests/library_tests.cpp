@@ -76,6 +76,12 @@ void check_library(const fs::path& dir) {
         require(!other.overridden && other.visual.style == L"spectrum", "Override leaked into global scope.");
     }
     {
+        Catalog readonly(dir, true);
+        require(readonly.lookup(first).id == id, "Read-only offline lookup failed.");
+        bool denied = false;
+        try { readonly.preference(L"sample", L"do not write"); }
+        catch (const std::exception&) { denied = true; }
+        require(denied, "Offline status must not be able to modify settings.");
         Library library(dir, first);
         const auto item = wait_for_worker(library, first).current;
         require(item.id == id, "Migration must be idempotent.");
