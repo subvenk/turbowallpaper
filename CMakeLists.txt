@@ -28,7 +28,7 @@ target_link_libraries(turbowallpaper PRIVATE turbo_control)
 add_executable(turbo-app WIN32 src/app.cpp src/gui.cpp src/app.manifest src/app.rc)
 set_target_properties(turbo-app PROPERTIES OUTPUT_NAME "TurboWallpaper.App")
 target_include_directories(turbo-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/assets")
-target_link_libraries(turbo-app PRIVATE turbo_control comctl32 dwmapi wtsapi32 uuid)
+target_link_libraries(turbo-app PRIVATE turbo_control comctl32 dwmapi wtsapi32 uuid d2d1 dwrite windowscodecs comdlg32)
 
 include(CTest)
 if(BUILD_TESTING)
