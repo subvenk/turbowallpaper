@@ -115,7 +115,8 @@ public:
             if (const auto event = effects_.wake(); event && video_) {
                 const auto signal = MsgWaitForMultipleObjectsEx(1, &event, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
                 if (signal == WAIT_OBJECT_0) {
-                    effects_.render(*video_);
+                    if (effects_.render(*video_) && gui_)
+                        gui_->preview(effects_.frame(), effects_.alpha(), effects_.colors());
                 }
                 if (signal == WAIT_FAILED) return 1;
                 if (!PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) continue;

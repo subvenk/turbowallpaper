@@ -1,4 +1,5 @@
 #include "control.hpp"
+#include "visual_options.hpp"
 #include "native.hpp"
 
 #include <algorithm>
@@ -28,6 +29,12 @@ constexpr std::wstring_view help =
     L"  library add <file-or-folder> | list [--json] | favorites [--json] | cancel\r\n"
     L"  library favorite <id> on|off | apply <id> | remove <id> | locate <id> <file>\r\n"
     L"  palette [--json|refresh]   Show or rebuild the current wallpaper colors.\r\n"
+    L"  visualizer on|off|reset|save|global|status [--json]\r\n"
+    L"  visualizer style spectrum|waveform | color auto|monochrome|#RRGGBB\r\n"
+    L"  visualizer gradient #RRGGBB #RRGGBB | bass-pulse on|off\r\n"
+    L"  visualizer fps 15|30|60 | bands 32|64|128 | position bottom-center\r\n"
+    L"  visualizer sensitivity|smoothing|opacity|glow|intensity|decay 0..100\r\n"
+    L"  visualizer width 10..100 | height 3..50 | spacing 0..90 | thickness 1..12\r\n"
     L"  startup on|off    Set whether TurboWallpaper launches at sign-in.\r\n"
     L"  play-during-fullscreen on|off\r\n"
     L"      Keep playing when a fullscreen app covers the selected display.\r\n"
@@ -98,6 +105,27 @@ Invocation parse(std::span<wchar_t*> arguments) {
         return invocation;
     }
     const std::wstring_view input(arguments.front());
+    if (input == L"visualizer") {
+        auto a = arguments.subspan(1);
+        if (a.empty()) throw UsageError("Specify a visualizer option or --help.");
+        if (a.size() == 1 && is_help(a.front())) { invocation.show_help = true; return invocation; }
+        auto& r = invocation.request;
+        r.command = Command::visualizer;
+        r.option = a.front();
+        if (r.option == L"status" || r.option == L"global" || r.option == L"save") {
+            if (a.size()==2 && r.option==L"status" && std::wstring_view(a[1])==L"--json") invocation.json=true;
+            else if (a.size()!=1) throw UsageError("Unexpected visualizer argument.");
+        } else {
+            const bool flag = r.option == L"on" || r.option == L"off" || r.option == L"reset";
+            if (a.size() != (flag ? 1 : r.option == L"gradient" ? 3 : 2)) throw UsageError("Wrong number of visualizer arguments.");
+            if (!flag) r.value = a[1];
+            if (a.size()==3) r.value += std::wstring(L" ") + a[2];
+            VisualSettings validation;
+            try { set_visual_option(validation, r.option, r.value); }
+            catch (const std::invalid_argument& e) { throw UsageError(e.what()); }
+        }
+        return invocation;
+    }
     if (input == L"library" || input == L"palette") {
         auto& r = invocation.request;
         auto a = arguments.subspan(1);
@@ -253,6 +281,20 @@ std::wstring item_json(const LibraryItem& item) {
         L",\"palette\":" + palette_json(item) + L"}";
 }
 
+std::wstring visual_status(const Response& response) {
+    auto out = visual_json(response.visual);
+    out.pop_back();
+    out += response.overridden ? L",\"overridden\":true" : L",\"overridden\":false";
+    out += response.rendering ? L",\"rendering\":true" : L",\"rendering\":false";
+    out += response.audio.available ? L",\"available\":true" : L",\"available\":false";
+    out += response.audio.silent ? L",\"silent\":true" : L",\"silent\":false";
+    out += L",\"frames\":" + std::to_wstring(response.visual_frames);
+    out += L",\"error\":" + json_string(response.visual_error);
+    LibraryItem colors;
+    colors.palette = response.colors;
+    return out + L",\"palette\":" + palette_json(colors) + L"}";
+}
+
 std::wstring status_json(const Response& response) {
     const auto& status = response.status;
     std::wstring result = L"{\"playback\":";
@@ -270,6 +312,7 @@ std::wstring status_json(const Response& response) {
     result += L",\"processed\":" + std::to_wstring(response.processed);
     result += L",\"library_error\":" + json_string(response.library_error);
     result += L",\"palette\":" + palette_json(response.current);
+    result += L",\"visualizer\":" + visual_status(response);
     result += L"}\r\n";
     return result;
 }
@@ -321,6 +364,18 @@ int run(const Invocation& invocation) {
     }
 
     switch (command) {
+    case Command::visualizer: {
+        auto text = visual_status(response);
+        if (!invocation.json) {
+            const auto& s = response.visual;
+            text = s.enabled ? L"On  " : L"Off  ";
+            text += s.style + L" / " + s.color + L" / " + std::to_wstring(s.fps) + L" FPS / " + s.position;
+            text += response.overridden ? L" (this wallpaper)" : L" (global)";
+            if (!response.visual_error.empty()) text += L"\r\n" + response.visual_error;
+        }
+        write_output(STD_OUTPUT_HANDLE, text + L"\r\n");
+        break;
+    }
     case Command::library_list: {
         auto page = response;
         auto query = invocation.request;
