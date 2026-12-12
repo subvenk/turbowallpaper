@@ -32,6 +32,14 @@ void test_overlapping_requests() {
             response.status.playback = Playback::playing;
         } else if (request.command == Command::play_during_fullscreen) {
             play_during_fullscreen = request.enabled;
+        } else if (request.command == Command::visualizer && request.option == L"style") {
+            response.revision = 3;
+            response.visual.style = request.value;
+            response.visual.enabled = true;
+            response.overridden = true;
+            response.visual_frames = 999;
+            response.audio.available = true;
+            response.colors[3] = 0x345678;
         } else if (request.command == Command::library_list && request.offset == 42) {
             response.revision = 2;
             response.total = 43;
@@ -68,6 +76,14 @@ void test_overlapping_requests() {
     query.command = Command::library_list;
     query.offset = 42;
     const auto page = send_request(query, false, name);
+    Request visual;
+    visual.command = Command::visualizer;
+    visual.option = L"style";
+    visual.value = L"waveform";
+    auto settings = send_request(visual, false, name);
+    require(settings.visual.style == L"waveform" && settings.visual.enabled && settings.overridden &&
+        settings.visual_frames == 999 && settings.audio.available && settings.colors[3] == 0x345678,
+        "visualizer round trip");
     require(page.items.size() == 1 && page.total == 43 && page.items.front().id == 99 &&
         page.current.palette[1] == 0x443322 && page.current.clip == page.items.front().clip, "page round trip");
 

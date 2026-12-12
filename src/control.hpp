@@ -2,6 +2,8 @@
 
 #include "video.hpp"
 #include "models.hpp"
+#include "audio.hpp"
+#include "visual_settings.hpp"
 
 #include <filesystem>
 #include <optional>
@@ -13,7 +15,7 @@ namespace turbo {
 enum class Command : unsigned {
     status, monitors, set, pause, resume, stop, gui, startup, exit, play_during_fullscreen,
     library_add, library_list, library_apply, library_favorite, library_remove, library_locate, library_cancel,
-    palette, palette_refresh
+    palette, palette_refresh, visualizer
 };
 enum class Playback : unsigned { stopped, loading, playing, paused, suspended, error };
 enum class Result : unsigned { success, invalid, unavailable, failed };
@@ -25,7 +27,7 @@ struct Request {
     std::optional<Fit> fit;
     bool enabled{};
     uint64_t id{};
-    std::wstring query, sort;
+    std::wstring query, sort, option, value;
     unsigned offset{}, limit{32};
 };
 
@@ -52,6 +54,12 @@ struct Response {
     uint64_t revision{};
     bool importing{};
     std::wstring library_error;
+    VisualSettings visual;
+    AudioFrame audio;
+    Palette colors{};
+    std::wstring visual_error;
+    bool overridden{}, rendering{};
+    uint64_t visual_frames{};
 };
 
 // The CLI calls this only after parsing. A transport failure is returned as unavailable.

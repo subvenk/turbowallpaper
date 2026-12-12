@@ -23,8 +23,8 @@ add_library(turbo_audio STATIC src/audio.cpp)
 target_include_directories(turbo_audio PUBLIC src)
 target_link_libraries(turbo_audio PUBLIC ole32)
 
-add_library(turbo_control STATIC src/pipe.cpp src/settings.cpp src/catalog.cpp src/analysis.cpp src/library.cpp)
-target_link_libraries(turbo_control PUBLIC turbo_playback advapi32 shell32 windowsapp winsqlite3 windowscodecs)
+add_library(turbo_control STATIC src/pipe.cpp src/settings.cpp src/catalog.cpp src/analysis.cpp src/library.cpp src/visual_options.cpp src/resonance.cpp)
+target_link_libraries(turbo_control PUBLIC turbo_audio turbo_playback advapi32 shell32 windowsapp winsqlite3 windowscodecs)
 
 add_executable(turbowallpaper src/cli.cpp)
 target_link_libraries(turbowallpaper PRIVATE turbo_control)
@@ -36,6 +36,9 @@ target_link_libraries(turbo-app PRIVATE turbo_control comctl32 dwmapi wtsapi32 u
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(turbo-visual-tests tests/visual_options_tests.cpp)
+    target_link_libraries(turbo-visual-tests PRIVATE turbo_control)
+    add_test(NAME visual-options COMMAND turbo-visual-tests)
     add_executable(turbo-overlay-tests tests/overlay_tests.cpp)
     target_link_libraries(turbo-overlay-tests PRIVATE turbo_playback windowscodecs)
     add_test(NAME overlay COMMAND turbo-overlay-tests)
