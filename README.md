@@ -3,7 +3,7 @@
 TurboWallpaper is a native Windows live wallpaper app. It plays a local video
 behind the desktop icons on a chosen display, with a GUI and a PowerShell CLI.
 
-**[Download TurboWallpaper for Windows x64 (ZIP)](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)**
+**[Download the Windows 11 x64 installer](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
 
 ## Demo
 
@@ -18,13 +18,10 @@ TurboWallpaper targets Windows 11 x64 with Windows Media Foundation available.
 Use a local SDR H.264 MP4 up to 4K60. Playback is muted and loops automatically.
 Windows uses the display adapter's hardware decoder when available.
 
-Extract the Windows x64 ZIP and run the installer from Windows PowerShell or PowerShell 7.
-
-~~~powershell
-.\Install-TurboWallpaper.ps1
-~~~
-
-1. Open **TurboWallpaper** from Start.
+1. Double-click **TurboWallpaper-Setup-x64.exe**, select **Install**, then
+   **Finish**. Setup opens TurboWallpaper and adds it to Start for your account.
+   No administrator access, extraction or PowerShell commands are required.
+   The installer is unsigned, so Windows may display a publisher warning.
 2. Pick a **Display** and a sizing mode. **Fill** crops the video to cover the
    screen. **Fit** keeps the entire frame in view.
 3. Select **Choose video** and open a local MP4, or drop the file into the window.
@@ -35,8 +32,8 @@ settings**. Closing the window leaves the controls in the notification area.
 Use **Stop** to restore the Windows background and free playback resources.
 The clip stays where you saved it.
 
-The ZIP also works as a portable app. Run TurboWallpaper.App.exe from the
-extracted folder or run its companion CLI with .\turbowallpaper.exe.
+For portable use, extract the ZIP and open `TurboWallpaper.App.exe` directly.
+Run its companion CLI with `.\turbowallpaper.exe` in the extracted folder.
 
 ## PowerShell commands
 
@@ -68,12 +65,10 @@ Run `turbowallpaper play-during-fullscreen off` to restore the default behavior.
 The `play_during_fullscreen` field in `turbowallpaper status --json` reports
 the current preference.
 
-To uninstall, run the following command from PowerShell. This removes the app,
-Start shortcut, and sign-in entry. Your clip and saved selection stay in place.
-
-~~~powershell
-& "$env:LOCALAPPDATA\Programs\TurboWallpaper\Uninstall-TurboWallpaper.ps1"
-~~~
+To uninstall the setup version, open **Settings → Apps → Installed apps**,
+find **TurboWallpaper** and choose **Uninstall**. Your clips and saved
+selection stay in place. If you previously installed with the v0.1.0 script,
+run the new installer to upgrade in place.
 
 ## Build and verify
 
@@ -88,7 +83,11 @@ ctest --preset release
 pwsh -NoProfile -File .\scripts\Package-TurboWallpaper.ps1
 ~~~
 
-The ZIP is written to dist/TurboWallpaper-win-x64.zip. In an interactive
+The ZIP is written to dist/TurboWallpaper-win-x64.zip. To also build the
+installer, compile `scripts\TurboWallpaper.iss` with Inno Setup 6.
+The resulting `TurboWallpaper-Setup-x64.exe` is written to `dist`.
+
+In an interactive
 Windows session with playback stopped, run the desktop test using an MP4 fixture.
 It checks playback, corrupt replacement handling, pause, resume, and stop.
 
