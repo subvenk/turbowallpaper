@@ -1,4 +1,5 @@
 #include "gui.hpp"
+#include "library.hpp"
 #include "native.hpp"
 #include "pipe.hpp"
 #include "playback_state.hpp"
@@ -64,8 +65,9 @@ public:
         taskbar_created_(RegisterWindowMessageW(L"TaskbarCreated")) {
         try {
             settings_ = load_settings(path_);
+            library_ = std::make_unique<Library>(path_.parent_path(), settings_.clip);
         } catch (const std::exception& error) {
-            last_error_ = wide(error.what());
+            library_error_ = wide(error.what());
         }
         try {
             startup_ = startup_enabled();
@@ -161,13 +163,16 @@ private:
         status.play_during_fullscreen = settings_.play_during_fullscreen;
         if (status.playback == Playback::suspended) status.reason = suspension(blocked);
         status.last_error = last_error_;
+        if (library_) library_->status(result, settings_.clip);
+        else result.library_error = library_error_;
         if (include_frames && video_) status.frames = video_->frames();
         return result;
     }
 
     void refresh() {
-        if (gui_) gui_->refresh(snapshot());
-        if (pending_ || (intent_ == Intent::playing && (video_ || recovery_attempts_ < 3))) {
+        const auto state = snapshot();
+        if (gui_) gui_->refresh(state);
+        if (state.importing || pending_ || (intent_ == Intent::playing && (video_ || recovery_attempts_ < 3))) {
             if (!timer_running_) {
                 SetTimer(window_, playback_timer, 250, nullptr);
                 timer_running_ = true;
@@ -232,6 +237,34 @@ private:
         Response result;
         try {
             switch (request.command) {
+            case Command::library_apply: {
+                if (!library_) throw std::runtime_error("Library unavailable.");
+                auto apply = request;
+                apply.command = Command::set;
+                apply.clip = library_->db().find(request.id).clip;
+                return execute(apply, std::move(done));
+            }
+            case Command::library_add: case Command::library_list: case Command::library_cancel:
+            case Command::library_remove: case Command::library_locate: case Command::library_favorite:
+            case Command::palette: case Command::palette_refresh: {
+                result = snapshot();
+                try {
+                    if (!library_) throw std::runtime_error(utf8(library_error_));
+                    library_->execute(request, result, settings_.clip);
+                } catch (const std::exception& e) {
+                    result.result = Result::failed;
+                    result.error = wide(e.what());
+                }
+                // The GUI also issues page queries while refreshing. Never re-enter it here.
+                if (result.importing && !timer_running_) {
+                    SetTimer(window_, playback_timer, 250, nullptr);
+                    timer_running_ = true;
+                }
+                if (request.command != Command::library_list && request.command != Command::palette)
+                    PostMessageW(window_, WM_APP + 2, 0, 0);
+                if (done) done(result);
+                return result;
+            }
             case Command::status:
                 result = snapshot(true);
                 if (done) done(result);
@@ -333,6 +366,7 @@ private:
                     auto done = std::move(pending_->completed);
                     settings_ = std::move(pending_->settings);
                     video_ = std::move(pending_->video);
+                    if (library_ && !pending_->restore) library_->applied(settings_.clip);
                     pending_.reset();
                     intent_ = Intent::playing;
                     last_error_.clear();
@@ -396,6 +430,7 @@ private:
         }
         switch (kind) {
         case command_message: run_jobs(); return 0;
+        case WM_APP + 2: refresh(); return 0;
         case WM_TIMER:
             if (wparam == exit_timer) PostQuitMessage(0);
             else if (wparam == playback_timer) tick();
@@ -449,6 +484,8 @@ private:
     HINSTANCE instance_;
     std::filesystem::path path_;
     Settings settings_;
+    std::unique_ptr<Library> library_;
+    std::wstring library_error_;
     std::vector<Display> displays_;
     UINT taskbar_created_;
     HWND window_{};

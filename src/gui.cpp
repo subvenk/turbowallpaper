@@ -1,4 +1,5 @@
 #include "gui.hpp"
+#include "gui_canvas.hpp"
 #include "native.hpp"
 #include "resource.h"
 
@@ -10,6 +11,9 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <format>
 #include <iterator>
 #include <utility>
 
@@ -18,26 +22,50 @@ namespace {
 
 enum : UINT {
     choose_id = 100, display_id, fit_id, apply_id, toggle_id, stop_id, startup_id,
-    tray_open_id, tray_exit_id, fullscreen_id
+    tray_open_id, tray_exit_id, fullscreen_id, favorite_id, palette_id,
+    home_id = 200, displays_id, settings_id, nav_end, card_id = 300
 };
+
+using skyline::Box;
+using skyline::rect;
+
+struct Page {
+    const wchar_t* title;
+    const wchar_t* symbol;
+};
+constexpr Page pages[] = {
+    {L"Home", L"\uE80F"},
+    {L"Displays", L"\uE7F4"},
+    {L"Settings", L"\uE713"}
+};
+static_assert(std::size(pages) == nav_end - home_id);
+constexpr int max_cards = 4;
+
+std::wstring metadata(const LibraryItem& item) {
+    if (!item.error.empty()) return item.error;
+    if (!item.width) return item.id ? L"Reading video details\u2026" : L"Choose a local video or drop an MP4 here.";
+    const int seconds = static_cast<int>(std::round(item.duration));
+    return std::format(L"{} \u00D7 {}   \u00B7   {:.0f} FPS   \u00B7   {}   \u00B7   {}:{:02}",
+                       item.width, item.height, item.fps, item.codec, seconds / 60, seconds % 60);
+}
 
 constexpr UINT tray_message = WM_APP + 21;
 constexpr UINT tray_icon_id = 1;
-constexpr int minimum_width = 660;
-constexpr int minimum_height = 455;
+constexpr int minimum_width = 690;
+constexpr int minimum_height = 480;
 constexpr wchar_t window_class[] = L"TurboWallpaper.Controls";
 
-constexpr COLORREF background = RGB(17, 19, 25);
-constexpr COLORREF panel = RGB(26, 30, 39);
+constexpr COLORREF background = RGB(16, 18, 22);
+constexpr COLORREF panel = RGB(25, 29, 36);
 constexpr COLORREF field = RGB(35, 40, 52);
-constexpr COLORREF border = RGB(70, 80, 103);
+constexpr COLORREF border = RGB(57, 65, 81);
 constexpr COLORREF text_color = RGB(242, 244, 249);
 constexpr COLORREF secondary_text = RGB(174, 184, 204);
 constexpr COLORREF disabled_text = RGB(137, 149, 173);
 constexpr COLORREF focus_color = RGB(164, 187, 255);
-constexpr COLORREF blue = RGB(46, 77, 194);
-constexpr COLORREF blue_hover = RGB(60, 92, 215);
-constexpr COLORREF blue_pressed = RGB(34, 57, 157);
+constexpr COLORREF blue = RGB(68, 138, 255);
+constexpr COLORREF blue_hover = RGB(101, 159, 255);
+constexpr COLORREF blue_pressed = RGB(58, 118, 220);
 constexpr COLORREF error_color = RGB(255, 170, 165);
 
 void rounded_box(HDC dc, const RECT& rect, COLORREF fill, COLORREF outline, int radius) {
@@ -157,18 +185,26 @@ struct Gui::Impl {
                                 nullptr, nullptr, instance, this);
         check_win(window != nullptr, "Create the controls window");
         dpi = GetDpiForWindow(window);
-        RECT bounds{0, 0, px(720), px(462)};
+        RECT bounds{0, 0, px(1100), px(720)};
         AdjustWindowRectExForDpi(&bounds, style, FALSE, ex_style, dpi);
-        SetWindowPos(window, nullptr, 0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top,
-                     SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER);
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
+        const auto& work = monitor.rcWork;
+        const auto initial_width = std::min(bounds.right - bounds.left, work.right - work.left);
+        const auto initial_height = std::min(bounds.bottom - bounds.top, work.bottom - work.top);
+        SetWindowPos(window, nullptr, work.left + (work.right - work.left - initial_width) / 2,
+                     work.top + (work.bottom - work.top - initial_height) / 2, initial_width, initial_height, SWP_NOACTIVATE | SWP_NOZORDER);
 
+        for (UINT i = 0; i < nav.size(); ++i)
+            nav[i] = child(L"BUTTON", pages[i].title, WS_TABSTOP, home_id + i);
         clip = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
-        state = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
         reason = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
-        choose = child(L"BUTTON", L"&Choose video\u2026", WS_TABSTOP | BS_DEFPUSHBUTTON, choose_id);
+        choose = child(L"BUTTON", L"&Choose video", WS_TABSTOP, choose_id);
         toggle = child(L"BUTTON", L"&Pause", WS_TABSTOP, toggle_id);
         stop = child(L"BUTTON", L"S&top", WS_TABSTOP, stop_id);
-        drop_hint = child(L"STATIC", L"Or drop an MP4 anywhere in this window.", SS_NOPREFIX);
+        favorite = child(L"BUTTON", L"&Favorite", WS_TABSTOP, favorite_id);
+        for (UINT i = 0; i < cards.size(); ++i)
+            cards[i] = child(L"BUTTON", L"", WS_TABSTOP, card_id + i);
 
         constexpr DWORD combo_style = WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
         display_label = child(L"STATIC", L"&Display", 0);
@@ -187,6 +223,7 @@ struct Gui::Impl {
         fullscreen = child(L"BUTTON", L"&Keep playing during fullscreen apps",
                            WS_TABSTOP | BS_AUTOCHECKBOX, fullscreen_id);
         startup = child(L"BUTTON", L"&Launch at sign-in", WS_TABSTOP | BS_AUTOCHECKBOX, startup_id);
+        palette_refresh = child(L"BUTTON", L"Refresh &palette", WS_TABSTOP, palette_id);
         error_label = child(L"STATIC", L"", SS_NOPREFIX | SS_EDITCONTROL);
         DragAcceptFiles(window, TRUE);
         update_theme();
@@ -197,7 +234,7 @@ struct Gui::Impl {
     }
 
     HWND child(const wchar_t* cls, const wchar_t* label, DWORD styles, UINT id = 0) {
-        const HWND control = CreateWindowExW(0, cls, label, WS_CHILD | WS_VISIBLE | styles, 0, 0, 0, 0,
+        const HWND control = CreateWindowExW(0, cls, label, WS_CHILD | styles, 0, 0, 0, 0,
                                              window, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(id)), instance, nullptr);
         check_win(control != nullptr, "Create a wallpaper control");
         return control;
@@ -223,15 +260,15 @@ struct Gui::Impl {
         NONCLIENTMETRICSW metrics{};
         metrics.cbSize = sizeof(metrics);
         if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi)) return;
+        wcscpy_s(metrics.lfMessageFont.lfFaceName, L"Segoe UI Variable");
         metrics.lfMessageFont.lfHeight = -px(15);
         HFONT new_font = CreateFontIndirectW(&metrics.lfMessageFont);
         auto heading = metrics.lfMessageFont;
-        heading.lfHeight = -px(24);
+        heading.lfHeight = -px(22);
         heading.lfWeight = FW_SEMIBOLD;
         HFONT new_title_font = CreateFontIndirectW(&heading);
         if (new_font) {
-            for (const HWND control : {state, reason, choose, drop_hint, display_label, display_select, fit_label,
-                                       fit_select, toggle, stop, apply, fullscreen, startup, error_label}) {
+            for (HWND control = GetWindow(window, GW_CHILD); control; control = GetWindow(control, GW_HWNDNEXT)) {
                 SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(new_font), TRUE);
             }
             if (font) DeleteObject(font);
@@ -248,59 +285,135 @@ struct Gui::Impl {
         }
         if (header_icon) DestroyIcon(header_icon);
         header_icon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(IDI_TURBOWALLPAPER),
-            IMAGE_ICON, px(64), px(64), 0));
+            IMAGE_ICON, px(56), px(56), 0));
+    }
+
+    void place(HWND control, int x, int y, int w, int h, bool visible = true) const {
+        const UINT flags = SWP_NOZORDER | SWP_NOACTIVATE |
+            (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE);
+        SetWindowPos(control, nullptr, px(x), px(y), px(x + w) - px(x), px(y + h) - px(y), flags);
+    }
+
+    void position_cards() {
+        const int count = std::min(static_cast<int>(items.size()), columns);
+        const int w = (body + 14) / columns;
+        for (int i = 0; i < max_cards; ++i) {
+            const bool visible = page == home_id && i < count;
+            if (visible) set_text(cards[i], items[i].clip.filename().native() + L"\n" + metadata(items[i]));
+            place(cards[i], left + i * w, hero + 242, w - 14, height - hero - 309, visible);
+        }
     }
 
     void layout() {
         if (!error_label) return;
         RECT bounds{};
         GetClientRect(window, &bounds);
-        const int body = std::max(0, static_cast<int>(bounds.right) - px(48));
-        const int card_width = std::max(0, body - px(36));
-        const int fit_width = px(102);
-        const int apply_width = px(172);
-        const int display_width = std::max(0, card_width - fit_width - apply_width - px(24));
-        const auto place = [this](HWND control, int x, int y, int width, int height) {
-            MoveWindow(control, x, px(y), width, px(height), TRUE);
-        };
-        const int header_left = px(128);
-        const int header_width = std::max(0, body - px(104));
-        place(clip, header_left, 28, header_width, 32);
-        place(state, header_left + px(14), 64, std::max(0, header_width - px(14)), 19);
-        place(reason, header_left, 89, header_width, 20);
+        width = MulDiv(bounds.right, USER_DEFAULT_SCREEN_DPI, dpi);
+        height = MulDiv(bounds.bottom, USER_DEFAULT_SCREEN_DPI, dpi);
+        const bool compact = width < 900;
+        rail = compact ? 154 : 210;
+        left = rail + (compact ? 16 : 30);
+        body = width - left - (left - rail);
+        const int old_columns = columns;
+        columns = std::clamp(body / 235, 2, 4);
+        hero = std::max(92, height - 309 - std::clamp(height / 5, 76, 182));
+        for (int i = 0; i < static_cast<int>(nav.size()); ++i)
+            place(nav[i], 12, 124 + 51 * i, rail - 24, 44);
+        const bool home = page == home_id;
+        const int y = hero + 84;
+        place(clip, left, y, body - (body < 600 ? 0 : 150), 30, home);
+        place(reason, left, y + 33, body, 22, home);
+        const int button = std::min(120, (body - 165) / 3);
+        place(choose, left, y + 65, 141, 38, home);
+        place(toggle, left + 149, y + 65, button, 38, home);
+        place(stop, left + 157 + button, y + 65, button, 38, home);
+        place(favorite, left + body - button, y + 65, button, 38, home);
 
-        const int left = px(42);
-        place(choose, left, 147, px(153), 37);
-        place(toggle, left + px(165), 147, px(113), 37);
-        place(stop, left + px(290), 147, px(88), 37);
-        place(drop_hint, left, 194, card_width, 20);
-
-        const int fit_left = left + display_width + px(12);
-        place(display_label, left, 257, display_width, 20);
-        place(display_select, left, 282, display_width, 228);
-        place(fit_label, fit_left, 257, fit_width, 20);
-        place(fit_select, fit_left, 282, fit_width, 112);
-        place(apply, fit_left + fit_width + px(12), 282, apply_width, 37);
-        place(fullscreen, left, 345, px(290), 26);
-        place(startup, left + px(304), 345, std::max(0, card_width - px(304)), 26);
-        place(error_label, px(24), 398, body, 47);
+        const bool displays = page == displays_id;
+        const int field_width = body - 180;
+        place(display_label, left + 24, 96, field_width, 22, displays);
+        place(display_select, left + 24, 125, field_width, 228, displays);
+        place(fit_label, left + body - 140, 96, 116, 22, displays);
+        place(fit_select, left + body - 140, 125, 116, 112, displays);
+        place(apply, left + 24, 218, 200, 38, displays);
+        const bool preferences = page == settings_id;
+        place(fullscreen, left + 20, 89, body - 40, 44, preferences);
+        place(startup, left + 20, 166, body - 40, 44, preferences);
+        place(palette_refresh, left + 20, 295, 164, 38, preferences);
+        place(error_label, left, height - 59, body, 20);
+        if (columns != old_columns && IsWindowVisible(window)) reload();
+        else position_cards();
         InvalidateRect(window, nullptr, FALSE);
     }
 
-    void paint_background(HDC dc) const {
-        RECT body{};
-        GetClientRect(window, &body);
-        FillRect(dc, &body, high_contrast ? GetSysColorBrush(COLOR_WINDOW) : background_brush);
-        if (!high_contrast) {
-            const long right = std::max<long>(px(25), body.right - px(24));
-            rounded_box(dc, {px(24), px(23), px(106), px(105)}, panel, border, px(18));
-            rounded_box(dc, {px(24), px(128), right, px(224)}, panel, border, px(16));
-            rounded_box(dc, {px(24), px(240), right, px(386)}, panel, border, px(16));
-            RECT separator{px(42), px(329), right - px(18), px(329) + 1};
-            FillRect(dc, &separator, field_brush);
-            rounded_box(dc, {px(128), px(69), px(135), px(76)}, focus_color, focus_color, px(7));
+    void paint_background(HDC dc) {
+        RECT bounds{};
+        GetClientRect(window, &bounds);
+        if (!canvas.begin(dc, bounds, dpi)) {
+            FillRect(dc, &bounds, high_contrast ? GetSysColorBrush(COLOR_WINDOW) : background_brush);
+            return;
         }
-        if (header_icon) DrawIconEx(dc, px(33), px(32), header_icon, px(64), px(64), 0, nullptr, DI_NORMAL);
+        const COLORREF bg = high_contrast ? GetSysColor(COLOR_WINDOW) : background;
+        const COLORREF card = high_contrast ? bg : panel;
+        const COLORREF ink = high_contrast ? GetSysColor(COLOR_WINDOWTEXT) : text_color;
+        const COLORREF dim = high_contrast ? ink : secondary_text;
+        const COLORREF line = high_contrast ? ink : field;
+        const float x = static_cast<float>(left), w = static_cast<float>(body), h = static_cast<float>(height);
+        const float full = static_cast<float>(width), side = static_cast<float>(rail);
+        canvas.box(rect(0, 0, full, h), bg);
+        canvas.box(rect(0, 0, side, h - 36), card);
+        canvas.box(rect(side - 1, 0, 1, h - 36), line);
+        canvas.label(L"TurboWallpaper", rect(5, 74, side - 10, 28), rail < 180 ? 16 : 19, ink, true,
+                     DWRITE_TEXT_ALIGNMENT_CENTER);
+        canvas.label(pages[page - home_id].title, rect(x, 12, w, 44), 26, ink, true);
+        if (page == home_id) {
+            const float preview = static_cast<float>(hero);
+            const auto scene = rect(x, 66, w, preview);
+            canvas.box(scene, card, 14);
+            if (!canvas.photo(current.thumbnail, scene, 14)) {
+                canvas.outline(scene, line, 14);
+                canvas.glyph(L"\uE714", rect(x, 66 + preview / 2 - 35, w, 34), 29, dim);
+                canvas.label(status.clip.empty() ? L"Drop a video to set your wallpaper" : L"Preview unavailable",
+                             rect(x, 66 + preview / 2 + 3, w, 26), 16, dim, false, DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+            if (current.width && !high_contrast) {
+                const float dx = w < 600 ? x + w - 121 : x + w - 107;
+                const float dy = w < 600 ? preview + 32 : preview + 90;
+                if (w < 600) canvas.box(rect(dx - 8, dy - 5, 121, 28), background, 14, .9f);
+                for (int i = 0; i < 5; ++i) {
+                    Box swatch = rect(dx + 22.f * i, dy, 17, 17);
+                    canvas.box(swatch, skyline::color(current.palette[i]), 8.5f);
+                    canvas.outline(swatch, border, 8.5f);
+                }
+            }
+            canvas.label(L"Recently used", rect(x, preview + 201, w, 30), 17, ink, true);
+            if (items.empty())
+                canvas.label(L"Applied videos will appear here.", rect(x, preview + 242, w, 36), 15, dim);
+        } else if (page == displays_id) {
+            canvas.box(rect(x, 66, w, 216), card, 13);
+            canvas.label(selected_fit() == Fit::fill ? L"Fill crops the video to cover your display."
+                                                    : L"Fit keeps the entire frame visible.",
+                         rect(x + 24, 170, w - 48, 32), 15, dim);
+            canvas.label(L"Selection also applies to the next video you choose.", rect(x, 300, w, 30), 14, dim);
+        } else if (page == settings_id) {
+            canvas.box(rect(x, 66, w, 166), card, 13);
+            canvas.box(rect(x + 20, 149, w - 40, 1), line);
+            canvas.box(rect(x, 248, w, 109), card, 13);
+            canvas.label(L"Resample colors from the selected video.", rect(x + 20, 260, w - 40, 28), 15, dim);
+        }
+
+        canvas.box(rect(0, h - 36, full, 1), line);
+        const COLORREF lamp = high_contrast ? ink : status.playback == Playback::playing ? RGB(91, 218, 169)
+                                    : status.playback == Playback::error ? error_color : focus_color;
+        canvas.box(rect(19, h - 22, 8, 8), lamp, 4);
+        auto summary = playback_text(status.playback);
+        if (!status.reason.empty()) summary += L"  \u00B7  " + status.reason;
+        canvas.label(summary, rect(36, h - 36, full - 224, 36), 13, dim);
+        auto output = status.display ? L"Display " + std::to_wstring(*status.display) : L"No display";
+        output += status.fit == Fit::fill ? L"   /   Fill" : L"   /   Fit";
+        canvas.label(output, rect(full - 181, h - 36, 160, 36), 13, dim, false, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        if (!canvas.end()) InvalidateRect(window, nullptr, FALSE);
+        if (header_icon) DrawIconEx(dc, px((rail - 56) / 2), px(16), header_icon, px(56), px(56), 0, nullptr, DI_NORMAL);
     }
 
     LRESULT color_static(HDC dc, HWND control) const {
@@ -309,62 +422,79 @@ struct Gui::Impl {
             SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
             return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
         }
-        const bool in_panel = control == drop_hint || control == display_label || control == fit_label ||
-                              control == fullscreen || control == startup;
+        const bool in_panel = control == display_label || control == fit_label;
         COLORREF ink = text_color;
-        if (control == reason || control == drop_hint) ink = secondary_text;
-        if (control == state) ink = focus_color;
+        if (control == reason) ink = secondary_text;
         if (control == error_label) ink = error_color;
         SetBkColor(dc, in_panel ? panel : background);
         SetTextColor(dc, ink);
         return reinterpret_cast<LRESULT>(in_panel ? panel_brush : background_brush);
     }
 
-    void draw_button(const NMCUSTOMDRAW& item) const {
-        const auto control = item.hdr.hwndFrom;
+    bool draw_button(const NMCUSTOMDRAW& item) {
+        const HWND control = item.hdr.hwndFrom;
+        const UINT id = GetDlgCtrlID(control);
+        const auto state = SendMessageW(control, BM_GETSTATE, 0, 0);
         const bool enabled = IsWindowEnabled(control) != FALSE;
-        const auto button_state = SendMessageW(control, BM_GETSTATE, 0, 0);
-        const bool pressed = enabled && ((item.uItemState & CDIS_SELECTED) || (button_state & BST_PUSHED));
         const bool hovered = enabled && (item.uItemState & CDIS_HOT);
+        const bool pressed = enabled && (state & BST_PUSHED);
+        const bool checked = (state & BST_CHECKED) != 0;
+        const bool nav_button = id >= home_id && id < nav_end;
         const bool checkbox = control == fullscreen || control == startup;
-        const auto dc = item.hdc;
-        RECT text_rect = item.rc;
-        FillRect(dc, &item.rc, panel_brush);
-        if (checkbox) {
-            const long top = (item.rc.top + item.rc.bottom - px(17)) / 2;
-            const RECT mark{item.rc.left + px(5), top, item.rc.left + px(22), top + px(17)};
-            const bool checked = (button_state & BST_CHECKED) != 0;
-            const COLORREF fill = checked ? (pressed ? blue_pressed : blue) : (hovered ? border : field);
-            rounded_box(dc, mark, fill, checked ? focus_color : border, px(4));
-            if (checked) {
-                const auto old_pen = SelectObject(dc, GetStockObject(DC_PEN));
-                SetDCPenColor(dc, text_color);
-                const POINT tick[] = {{mark.left + px(4), mark.top + px(8)},
-                                      {mark.left + px(7), mark.top + px(11)},
-                                      {mark.left + px(13), mark.top + px(5)}};
-                Polyline(dc, tick, ARRAYSIZE(tick));
-                SelectObject(dc, old_pen);
+        const bool thumbnail = id >= card_id && id - card_id < items.size();
+        const float w = static_cast<float>(item.rc.right - item.rc.left) * 96.f / dpi;
+        const float h = static_cast<float>(item.rc.bottom - item.rc.top) * 96.f / dpi;
+        wchar_t caption[128]{};
+        GetWindowTextW(control, caption, ARRAYSIZE(caption));
+        std::wstring label(caption);
+        std::erase(label, L'&');
+        if (!canvas.begin(item.hdc, item.rc, dpi)) return false;
+        const bool on_panel = nav_button || checkbox || control == apply || control == palette_refresh;
+        canvas.box(rect(0, 0, w, h), on_panel ? panel : background);
+        if (nav_button) {
+            const bool selected = page == id;
+            if (selected || hovered || pressed)
+                canvas.box(rect(0, 0, w, h), selected ? RGB(32, 53, 85) : field, 9);
+            if (selected) canvas.box(rect(0, 11, 3, h - 22), blue, 1.5f);
+            canvas.glyph(pages[id - home_id].symbol, rect(11, 0, 22, h), 17, selected ? blue_hover : secondary_text);
+            canvas.label(label, rect(43, 0, w - 44, h), 15, selected || hovered ? text_color : secondary_text, selected);
+        } else if (checkbox) {
+            canvas.label(label, rect(0, 0, w - 62, h), 15, text_color);
+            canvas.box(rect(w - 46, h / 2 - 11, 42, 22), checked ? hovered ? blue_hover : blue : hovered ? border : field, 11);
+            canvas.outline(rect(w - 46, h / 2 - 11, 42, 22), checked ? blue_hover : disabled_text, 11);
+            canvas.box(rect(w - (checked ? 22 : 42), h / 2 - 7, 14, 14), checked ? background : text_color, 7);
+        } else if (thumbnail) {
+            const auto& entry = items[id - card_id];
+            const bool active = entry.id == current.id;
+            const float info = h < 109 ? 31.f : 48.f;
+            canvas.box(rect(1, 1, w - 2, h - 2), hovered ? field : panel, 10);
+            if (!canvas.photo(entry.thumbnail, rect(2, 2, w - 4, h - info - 3), 9))
+                canvas.glyph(L"\uE714", rect(0, 1, w, h - info - 2), 19, secondary_text);
+            if (entry.favorite) {
+                canvas.box(rect(w - 34, 7, 26, 26), background, 13, .85f);
+                canvas.glyph(L"\uEB52", rect(w - 34, 7, 26, 26), 13, text_color);
             }
-            text_rect.left += px(31);
+            if (active || hovered) canvas.outline(rect(1, 1, w - 2, h - 2), active ? blue : disabled_text, 10, 2);
+            canvas.label(entry.clip.stem().native(), rect(11, h - info + 1, w - 22, 24), 14, text_color, true);
+            if (info > 31)
+                canvas.label(metadata(entry), rect(11, h - 24, w - 22, 19), 12, entry.error.empty() ? secondary_text : error_color);
         } else {
-            const bool primary = enabled && control == choose;
-            const COLORREF fill = primary ? (pressed ? blue_pressed : hovered ? blue_hover : blue)
-                                          : (pressed ? panel : hovered ? border : field);
-            rounded_box(dc, item.rc, fill, primary ? blue_hover : border, px(10));
-            text_rect.left += px(7);
-            text_rect.right -= px(7);
+            const bool primary = enabled && (control == choose || control == apply);
+            const COLORREF fill = primary ? pressed ? blue_pressed : hovered ? blue_hover : blue
+                                          : pressed ? panel : hovered ? border : field;
+            const COLORREF ink = !enabled ? disabled_text : primary ? background : text_color;
+            canvas.box(rect(1, 1, w - 2, h - 2), fill, 8);
+            if (!primary) canvas.outline(rect(1, 1, w - 2, h - 2), border, 8);
+            const wchar_t* icon = control == choose ? L"\uE8E5" : control == stop ? L"\uE71A"
+                : control == toggle ? will_pause() ? L"\uE769" : L"\uE768"
+                : control == favorite ? current.favorite ? L"\uEB52" : L"\uEB51" : nullptr;
+            const bool show_icon = icon && w >= 108;
+            if (show_icon) canvas.glyph(icon, rect(9, 0, 20, h), 14, ink);
+            canvas.label(label, rect(show_icon ? 29.f : 6.f, 0, w - (show_icon ? 38.f : 12.f), h),
+                         14, ink, true, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
-
-        wchar_t label[128]{};
-        GetWindowTextW(control, label, ARRAYSIZE(label));
-        const auto old_font = SelectObject(dc, font);
-        SetTextColor(dc, enabled ? text_color : disabled_text);
-        SetBkMode(dc, TRANSPARENT);
-        UINT flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | (checkbox ? DT_LEFT : DT_CENTER);
-        if (SendMessageW(control, WM_QUERYUISTATE, 0, 0) & UISF_HIDEACCEL) flags |= DT_HIDEPREFIX;
-        DrawTextW(dc, label, -1, &text_rect, flags);
-        SelectObject(dc, old_font);
-        if (GetFocus() == control) focus_outline(dc, item.rc, px(2));
+        if (GetFocus() == control) canvas.outline(rect(3, 3, w - 6, h - 6), text_color, 6, 2);
+        return canvas.end();
     }
 
     void draw_combo_text(HDC dc, HWND combo, RECT text_rect, LRESULT index, COLORREF ink) const {
@@ -474,7 +604,37 @@ struct Gui::Impl {
         return SendMessageW(fit_select, CB_GETCURSEL, 0, 0) == 1 ? Fit::contain : Fit::fill;
     }
 
+    void reload() {
+        items.clear();
+        canvas.clear_stills();
+        if (page == home_id) {
+            Request request;
+            request.command = Command::library_list;
+            request.sort = L"applied";
+            request.limit = columns;
+            auto response = execute(request);
+            if (response.result == Result::success) items = std::move(response.items);
+            else action_error = response.error;
+        }
+        position_cards();
+        InvalidateRect(window, nullptr, FALSE);
+        for (auto button : cards) InvalidateRect(button, nullptr, FALSE);
+    }
+
+    void sync(const Response& response) {
+        const bool changed = revision != response.revision || current.id != response.current.id ||
+                             current.thumbnail != response.current.thumbnail;
+        library_error = response.library_error;
+        current = response.current;
+        revision = response.revision;
+        if (changed && IsWindowVisible(window)) reload();
+        if (changed || response.status.playback != status.playback || response.status.reason != status.reason ||
+            status.display != response.status.display || status.fit != response.status.fit)
+            InvalidateRect(window, nullptr, FALSE);
+    }
+
     void refresh(const Response& response) {
+        sync(response);
         const auto old_choice = selected_display();
         const bool monitors_changed = !same_displays(monitors, response.displays);
         std::wstring draft_id;
@@ -518,11 +678,13 @@ struct Gui::Impl {
     }
 
     void update_state() {
-        set_text(state, playback_text(status.playback));
-        set_text(reason, status.reason);
+        set_text(reason, status.reason.empty() ? metadata(current) : status.reason);
         set_text(clip, status.clip.empty() ? L"No video selected" : status.clip.filename().native());
         set_text(toggle, will_pause() ? L"&Pause" : L"&Resume");
-        set_text(error_label, action_error.empty() ? status.last_error : action_error);
+        set_text(error_label, !action_error.empty() ? action_error : !status.last_error.empty() ? status.last_error : library_error);
+        set_text(favorite, current.favorite ? L"Un&favorite" : L"&Favorite");
+        EnableWindow(favorite, current.id != 0 && !loading());
+        EnableWindow(palette_refresh, current.id != 0 && !loading());
         EnableWindow(choose, !loading() && !monitors.empty());
         EnableWindow(display_select, !loading() && !monitors.empty());
         EnableWindow(fit_select, !loading());
@@ -602,6 +764,7 @@ struct Gui::Impl {
     }
 
     void show() {
+        reload();
         if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
         else ShowWindow(window, SW_SHOW);
         SetForegroundWindow(window);
@@ -650,6 +813,29 @@ struct Gui::Impl {
     }
 
     void on_command(UINT id, UINT notification) {
+        if (id >= home_id && id < nav_end) {
+            page = id;
+            reload();
+            layout();
+            for (const auto control : nav) InvalidateRect(control, nullptr, FALSE);
+            return;
+        }
+        if (id >= card_id && id - card_id < items.size()) {
+            if (!loading()) set_clip(items[id - card_id].clip);
+            return;
+        }
+        if (id == favorite_id) {
+            Request request;
+            request.command = Command::library_favorite;
+            request.id = current.id;
+            request.enabled = !current.favorite;
+            issue(request);
+            return;
+        }
+        if (id == palette_id) {
+            command(Command::palette_refresh);
+            return;
+        }
         switch (id) {
         case choose_id: choose_clip(); break;
         case display_id:
@@ -659,6 +845,7 @@ struct Gui::Impl {
                 InvalidateRect(id == display_id ? display_select : fit_select, nullptr, FALSE);
             }
             if (notification == CBN_SELCHANGE) {
+                InvalidateRect(window, nullptr, FALSE);
                 draft = true;
                 update_state();
             }
@@ -689,7 +876,10 @@ struct Gui::Impl {
 
     LRESULT on_message(UINT message, WPARAM wparam, LPARAM lparam) {
         switch (message) {
-        case WM_SIZE: layout(); return 0;
+        case WM_SHOWWINDOW:
+            if (!wparam) canvas.release();
+            break;
+        case WM_SIZE: if (wparam != SIZE_MINIMIZED) layout(); return 0;
         case WM_GETMINMAXINFO: minimum_size(*reinterpret_cast<MINMAXINFO*>(lparam)); return 0;
         case WM_SETTINGCHANGE:
         case WM_SYSCOLORCHANGE:
@@ -736,12 +926,13 @@ struct Gui::Impl {
         case WM_NOTIFY: {
             const auto& notice = *reinterpret_cast<NMHDR*>(lparam);
             if (high_contrast || notice.code != NM_CUSTOMDRAW) break;
-            if (notice.hwndFrom != choose && notice.hwndFrom != toggle && notice.hwndFrom != stop &&
-                notice.hwndFrom != apply && notice.hwndFrom != fullscreen && notice.hwndFrom != startup) break;
+            wchar_t cls[32]{};
+            GetClassNameW(notice.hwndFrom, cls, ARRAYSIZE(cls));
+            if (_wcsicmp(cls, L"Button") != 0) break;
             const auto& item = *reinterpret_cast<NMCUSTOMDRAW*>(lparam);
             if (item.dwDrawStage != CDDS_PREPAINT) break;
-            draw_button(item);
-            return CDRF_SKIPDEFAULT;
+            if (draw_button(item)) return CDRF_SKIPDEFAULT;
+            break;
         }
         case WM_COMMAND: on_command(LOWORD(wparam), HIWORD(wparam)); return 0;
         case WM_DROPFILES: drop_clip(reinterpret_cast<HDROP>(wparam)); return 0;
@@ -796,7 +987,16 @@ struct Gui::Impl {
     bool draft{};
     bool tray_version4{};
     bool high_contrast{};
-    HWND state{}, clip{}, reason{}, choose{}, drop_hint{};
+    skyline::Canvas canvas;
+    int width{}, height{}, rail{}, left{}, body{}, hero{}, columns{};
+    UINT page{home_id};
+    std::array<HWND, std::size(pages)> nav{};
+    std::array<HWND, max_cards> cards{};
+    LibraryItem current;
+    std::vector<LibraryItem> items;
+    uint64_t revision{};
+    std::wstring library_error;
+    HWND clip{}, reason{}, choose{}, favorite{}, palette_refresh{};
     HWND display_label{}, display_select{}, fit_label{}, fit_select{};
     HWND toggle{}, stop{}, apply{}, fullscreen{}, startup{}, error_label{};
 };
