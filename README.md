@@ -87,6 +87,9 @@ The ZIP is written to dist/TurboWallpaper-win-x64.zip. To also build the
 installer, compile `scripts\TurboWallpaper.iss` with Inno Setup 6.
 The resulting `TurboWallpaper-Setup-x64.exe` is written to `dist`.
 
+See [Microsoft Store packaging](store/README.md) for the separate MSIX
+build and pre-submission checks.
+
 In an interactive
 Windows session with playback stopped, run the desktop test using an MP4 fixture.
 It checks playback, corrupt replacement handling, pause, resume, and stop.

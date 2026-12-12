@@ -20,7 +20,7 @@ add_executable(turbo-smoke src/smoke.cpp)
 target_link_libraries(turbo-smoke PRIVATE turbo_playback)
 
 add_library(turbo_control STATIC src/pipe.cpp src/settings.cpp)
-target_link_libraries(turbo_control PUBLIC turbo_playback advapi32 shell32)
+target_link_libraries(turbo_control PUBLIC turbo_playback advapi32 shell32 windowsapp)
 
 add_executable(turbowallpaper src/cli.cpp)
 target_link_libraries(turbowallpaper PRIVATE turbo_control)
