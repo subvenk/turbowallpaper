@@ -32,6 +32,13 @@ void test_overlapping_requests() {
             response.status.playback = Playback::playing;
         } else if (request.command == Command::play_during_fullscreen) {
             play_during_fullscreen = request.enabled;
+        } else if (request.command == Command::library_list && request.offset == 42) {
+            response.revision = 2;
+            response.total = 43;
+            response.current.id = 99;
+            response.current.clip = L"C:\\Wallpapers\\[sky] rain.mp4";
+            response.current.palette[1] = 0x443322;
+            response.items.push_back(response.current);
         }
         response.status.play_during_fullscreen = play_during_fullscreen;
         return response;
@@ -57,6 +64,12 @@ void test_overlapping_requests() {
     check_win(SetEvent(finish_load.get()), "Release the first request");
     const auto first = set.get();
     const auto [updated, status] = quick.get();
+    Request query;
+    query.command = Command::library_list;
+    query.offset = 42;
+    const auto page = send_request(query, false, name);
+    require(page.items.size() == 1 && page.total == 43 && page.items.front().id == 99 &&
+        page.current.palette[1] == 0x443322 && page.current.clip == page.items.front().clip, "page round trip");
 
     require(quick_finished && set_still_loading, "toggle and status should finish while the first request is pending");
     require(updated.result == Result::success && updated.status.play_during_fullscreen,
