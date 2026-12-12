@@ -7,6 +7,7 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <shlobj.h>
 #include <windowsx.h>
 #include <wrl/client.h>
 
@@ -23,7 +24,8 @@ namespace {
 enum : UINT {
     choose_id = 100, display_id, fit_id, apply_id, toggle_id, stop_id, startup_id,
     tray_open_id, tray_exit_id, fullscreen_id, favorite_id, palette_id,
-    home_id = 200, displays_id, settings_id, nav_end, card_id = 300
+    import_files_id, import_folder_id, search_id, sort_id, previous_id, next_id, cancel_id, library_link_id,
+    home_id = 200, library_id, favorites_id, displays_id, settings_id, nav_end, card_id = 300
 };
 
 using skyline::Box;
@@ -35,11 +37,13 @@ struct Page {
 };
 constexpr Page pages[] = {
     {L"Home", L"\uE80F"},
+    {L"Library", L"\uE8F1"},
+    {L"Favorites", L"\uEB51"},
     {L"Displays", L"\uE7F4"},
     {L"Settings", L"\uE713"}
 };
 static_assert(std::size(pages) == nav_end - home_id);
-constexpr int max_cards = 4;
+constexpr int max_cards = 24;
 
 std::wstring metadata(const LibraryItem& item) {
     if (!item.error.empty()) return item.error;
@@ -203,8 +207,27 @@ struct Gui::Impl {
         toggle = child(L"BUTTON", L"&Pause", WS_TABSTOP, toggle_id);
         stop = child(L"BUTTON", L"S&top", WS_TABSTOP, stop_id);
         favorite = child(L"BUTTON", L"&Favorite", WS_TABSTOP, favorite_id);
-        for (UINT i = 0; i < cards.size(); ++i)
-            cards[i] = child(L"BUTTON", L"", WS_TABSTOP, card_id + i);
+        import_files = child(L"BUTTON", L"&Import files", WS_TABSTOP, import_files_id);
+        import_folder = child(L"BUTTON", L"Add &folder", WS_TABSTOP, import_folder_id);
+        search = child(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, search_id);
+        SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search videos"));
+        SendMessageW(search, EM_SETLIMITTEXT, 256, 0);
+        sort = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS,
+                     sort_id);
+        if (!SetWindowSubclass(sort, combo_proc, 1, reinterpret_cast<DWORD_PTR>(this)))
+            throw std::runtime_error("Style the sorting control.");
+        for (auto option : {L"Recently used", L"Name", L"Date added"})
+            SendMessageW(sort, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(option));
+        select_if_changed(sort, 0);
+        view_all = child(L"BUTTON", L"&View all", WS_TABSTOP, library_link_id);
+        previous = child(L"BUTTON", L"Previous", WS_TABSTOP, previous_id);
+        next = child(L"BUTTON", L"Next", WS_TABSTOP, next_id);
+        cancel = child(L"BUTTON", L"Cancel import", WS_TABSTOP, cancel_id);
+        for (UINT i = 0; i < cards.size(); ++i) {
+            cards[i] = child(L"BUTTON", L"", WS_TABSTOP | BS_NOTIFY | BS_MULTILINE, card_id + i);
+            check_win(SetWindowSubclass(cards[i], card_proc, 1, reinterpret_cast<DWORD_PTR>(this)),
+                      "Prepare library card");
+        }
 
         constexpr DWORD combo_style = WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS;
         display_label = child(L"STATIC", L"&Display", 0);
@@ -224,7 +247,7 @@ struct Gui::Impl {
                            WS_TABSTOP | BS_AUTOCHECKBOX, fullscreen_id);
         startup = child(L"BUTTON", L"&Launch at sign-in", WS_TABSTOP | BS_AUTOCHECKBOX, startup_id);
         palette_refresh = child(L"BUTTON", L"Refresh &palette", WS_TABSTOP, palette_id);
-        error_label = child(L"STATIC", L"", SS_NOPREFIX | SS_EDITCONTROL);
+        error_label = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
         DragAcceptFiles(window, TRUE);
         update_theme();
         change_fonts();
@@ -279,7 +302,7 @@ struct Gui::Impl {
             if (title_font) DeleteObject(title_font);
             title_font = new_title_font;
         }
-        for (const HWND combo : {display_select, fit_select}) {
+        for (const HWND combo : {display_select, fit_select, sort}) {
             SendMessageW(combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), px(31));
             SendMessageW(combo, CB_SETITEMHEIGHT, 0, px(29));
         }
@@ -294,16 +317,32 @@ struct Gui::Impl {
         SetWindowPos(control, nullptr, px(x), px(y), px(x + w) - px(x), px(y + h) - px(y), flags);
     }
 
-    void position_cards() {
-        const int count = std::min(static_cast<int>(items.size()), columns);
-        const int w = (body + 14) / columns;
-        for (int i = 0; i < max_cards; ++i) {
-            const bool visible = page == home_id && i < count;
-            if (visible) set_text(cards[i], items[i].clip.filename().native() + L"\n" + metadata(items[i]));
-            place(cards[i], left + i * w, hero + 242, w - 14, height - hero - 309, visible);
-        }
-    }
+    bool in_library() const { return page == library_id || page == favorites_id; }
 
+    int capacity() const { return in_library() ? columns * rows : columns; }
+
+    void position_cards() {
+        const bool grid = in_library();
+        const int count = std::min(static_cast<int>(items.size()), capacity());
+        const int w = (body + 14) / columns;
+        const int h = grid ? (height - 227) / rows : height - hero - 295;
+        const int y = grid ? 130 : hero + 242;
+        for (int i = 0; i < max_cards; ++i) {
+            const bool visible = (page == home_id || grid) && i < count;
+            if (visible) set_text(cards[i], items[i].clip.filename().native() + L"\n" + metadata(items[i]));
+            place(cards[i], left + (i % columns) * w, y + (i / columns) * h, w - 14, h - 14, visible);
+        }
+        place(import_files, left + body - 245, 17, 120, 36, grid || page == home_id);
+        place(import_folder, left + body - 117, 17, 117, 36, grid || page == home_id);
+        place(search, left + 12, 78, body - 208, 24, grid);
+        place(sort, left + body - 168, 71, 168, 154, grid);
+        place(previous, left + body - 174, height - 99, 94, 33, grid);
+        place(next, left + body - 72, height - 99, 72, 33, grid);
+        EnableWindow(previous, offset > 0);
+        EnableWindow(next, offset + items.size() < total);
+        place(view_all, left + body - 91, hero + 199, 91, 33, page == home_id);
+        place(cancel, 12, height - 88, rail - 24, 33, importing);
+    }
     void layout() {
         if (!error_label) return;
         RECT bounds{};
@@ -314,8 +353,9 @@ struct Gui::Impl {
         rail = compact ? 154 : 210;
         left = rail + (compact ? 16 : 30);
         body = width - left - (left - rail);
-        const int old_columns = columns;
+        const int old_capacity = capacity();
         columns = std::clamp(body / 235, 2, 4);
+        rows = std::clamp((height - 227) / 155, 1, 6);
         hero = std::max(92, height - 309 - std::clamp(height / 5, 76, 182));
         for (int i = 0; i < static_cast<int>(nav.size()); ++i)
             place(nav[i], 12, 124 + 51 * i, rail - 24, 44);
@@ -341,7 +381,10 @@ struct Gui::Impl {
         place(startup, left + 20, 166, body - 40, 44, preferences);
         place(palette_refresh, left + 20, 295, 164, 38, preferences);
         place(error_label, left, height - 59, body, 20);
-        if (columns != old_columns && IsWindowVisible(window)) reload();
+        if (capacity() != old_capacity && IsWindowVisible(window)) {
+            offset -= offset % capacity();
+            reload();
+        }
         else position_cards();
         InvalidateRect(window, nullptr, FALSE);
     }
@@ -389,6 +432,19 @@ struct Gui::Impl {
             canvas.label(L"Recently used", rect(x, preview + 201, w, 30), 17, ink, true);
             if (items.empty())
                 canvas.label(L"Applied videos will appear here.", rect(x, preview + 242, w, 36), 15, dim);
+        } else if (in_library()) {
+            canvas.box(rect(x, 71, w - 182, 37), high_contrast ? bg : field, 8);
+            canvas.outline(rect(x, 71, w - 182, 37), high_contrast ? ink : GetFocus() == search ? focus_color : border, 8);
+            if (items.empty()) {
+                const float middle = (h - 225) / 2 + 120;
+                canvas.glyph(page == favorites_id ? L"\uEB51" : L"\uE8B7", rect(x, middle - 52, w, 38), 34, dim);
+                canvas.label(GetWindowTextLengthW(search) ? L"No matches. Try a different search."
+                    : page == favorites_id ? L"Favorite a video to save it here." : L"Import a folder or drop videos here.",
+                    rect(x, middle, w, 36), 16, dim, false, DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+            auto count = total ? std::format(L"{}\u2013{} of {}", offset + 1, offset + items.size(), total) : L"0 videos";
+            if (total && w >= 575) count += L"     \u00B7     Double-click to apply, right-click for options";
+            canvas.label(count, rect(x, h - 99, w - 184, 33), 13, dim);
         } else if (page == displays_id) {
             canvas.box(rect(x, 66, w, 216), card, 13);
             canvas.label(selected_fit() == Fit::fill ? L"Fill crops the video to cover your display."
@@ -402,6 +458,8 @@ struct Gui::Impl {
             canvas.label(L"Resample colors from the selected video.", rect(x + 20, 260, w - 40, 28), 15, dim);
         }
 
+        if (importing) canvas.label(std::format(L"Processed {}", processed), rect(17, h - 122, side - 32, 28),
+                                    13, dim, true, DWRITE_TEXT_ALIGNMENT_CENTER);
         canvas.box(rect(0, h - 36, full, 1), line);
         const COLORREF lamp = high_contrast ? ink : status.playback == Playback::playing ? RGB(91, 218, 169)
                                     : status.playback == Playback::error ? error_color : focus_color;
@@ -449,7 +507,7 @@ struct Gui::Impl {
         std::wstring label(caption);
         std::erase(label, L'&');
         if (!canvas.begin(item.hdc, item.rc, dpi)) return false;
-        const bool on_panel = nav_button || checkbox || control == apply || control == palette_refresh;
+        const bool on_panel = nav_button || control == cancel || checkbox || control == apply || control == palette_refresh;
         canvas.box(rect(0, 0, w, h), on_panel ? panel : background);
         if (nav_button) {
             const bool selected = page == id;
@@ -479,7 +537,7 @@ struct Gui::Impl {
             if (info > 31)
                 canvas.label(metadata(entry), rect(11, h - 24, w - 22, 19), 12, entry.error.empty() ? secondary_text : error_color);
         } else {
-            const bool primary = enabled && (control == choose || control == apply);
+            const bool primary = enabled && (control == choose || control == apply || (control == import_files && in_library()));
             const COLORREF fill = primary ? pressed ? blue_pressed : hovered ? blue_hover : blue
                                           : pressed ? panel : hovered ? border : field;
             const COLORREF ink = !enabled ? disabled_text : primary ? background : text_color;
@@ -546,7 +604,7 @@ struct Gui::Impl {
         GetClientRect(combo, &box);
         const bool enabled = IsWindowEnabled(combo) != FALSE;
         const bool focused = GetFocus() == combo || SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0);
-        FillRect(dc, &box, panel_brush);
+        FillRect(dc, &box, combo == sort ? background_brush : panel_brush);
         rounded_box(dc, box, field, focused ? focus_color : border, px(9));
         RECT text_rect{box.left + px(12), box.top, box.right - px(29), box.bottom};
         draw_combo_text(dc, combo, text_rect, SendMessageW(combo, CB_GETCURSEL, 0, 0),
@@ -559,6 +617,21 @@ struct Gui::Impl {
         Polyline(dc, arrow, ARRAYSIZE(arrow));
         SelectObject(dc, old_pen);
         if (focused) focus_outline(dc, box, px(2));
+    }
+
+    static LRESULT CALLBACK card_proc(HWND card, UINT message, WPARAM wparam, LPARAM lparam,
+                                     UINT_PTR id, DWORD_PTR data) {
+        auto& self = *reinterpret_cast<Impl*>(data);
+        if (message == WM_NCDESTROY) RemoveWindowSubclass(card, card_proc, id);
+        // Keep native keyboard and accessibility activation. The first click in
+        // Library only selects a card, so browsing never replaces playback.
+        if (message == WM_LBUTTONUP && self.in_library()) {
+            self.selecting = true;
+            const auto result = DefSubclassProc(card, message, wparam, lparam);
+            self.selecting = false;
+            return result;
+        }
+        return DefSubclassProc(card, message, wparam, lparam);
     }
 
     static LRESULT CALLBACK combo_proc(HWND combo, UINT message, WPARAM wparam, LPARAM lparam,
@@ -607,28 +680,60 @@ struct Gui::Impl {
     void reload() {
         items.clear();
         canvas.clear_stills();
-        if (page == home_id) {
+        total = 0;
+        if (page == home_id || in_library()) {
             Request request;
             request.command = Command::library_list;
             request.sort = L"applied";
-            request.limit = columns;
+            request.limit = capacity();
+            if (in_library()) {
+                wchar_t query[257]{};
+                GetWindowTextW(search, query, ARRAYSIZE(query));
+                request.query = query;
+                request.enabled = page == favorites_id;
+                request.offset = offset;
+                const auto index = SendMessageW(sort, CB_GETCURSEL, 0, 0);
+                request.sort = index == 2 ? L"added" : index == 1 ? L"name" : L"recent";
+            }
             auto response = execute(request);
-            if (response.result == Result::success) items = std::move(response.items);
-            else action_error = response.error;
+            if (response.result == Result::success && request.offset && request.offset >= response.total) {
+                offset = response.total ? ((response.total - 1) / request.limit) * request.limit : 0;
+                request.offset = offset;
+                response = execute(request);
+            }
+            if (response.result == Result::success) {
+                items = std::move(response.items);
+                total = response.total;
+            } else {
+                action_error = response.error;
+            }
         }
         position_cards();
         InvalidateRect(window, nullptr, FALSE);
         for (auto button : cards) InvalidateRect(button, nullptr, FALSE);
     }
 
+    void navigate(UINT id) {
+        page = id;
+        offset = 0;
+        if (in_library() && GetWindowTextLengthW(search)) SetWindowTextW(search, L"");
+        reload();
+        layout();
+        for (const auto control : nav) InvalidateRect(control, nullptr, FALSE);
+        SetFocus(nav[page - home_id]);
+    }
     void sync(const Response& response) {
         const bool changed = revision != response.revision || current.id != response.current.id ||
                              current.thumbnail != response.current.thumbnail;
+        const bool progress = importing != response.importing || processed != response.processed;
+        importing = response.importing;
+        processed = response.processed;
         library_error = response.library_error;
         current = response.current;
         revision = response.revision;
         if (changed && IsWindowVisible(window)) reload();
-        if (changed || response.status.playback != status.playback || response.status.reason != status.reason ||
+        else if (progress) position_cards();
+        if (progress || changed || response.status.playback != status.playback || response.status.reason != status.reason ||
             status.display != response.status.display || status.fit != response.status.fit)
             InvalidateRect(window, nullptr, FALSE);
     }
@@ -724,25 +829,50 @@ struct Gui::Impl {
         issue(request);
     }
 
-    void choose_clip() {
+    void import_path(const std::filesystem::path& path) {
+        Request request;
+        request.command = Command::library_add;
+        request.clip = path;
+        issue(request);
+    }
+
+    void choose_clip(UINT action = choose_id, uint64_t id = 0) {
         using Microsoft::WRL::ComPtr;
+        const bool folder = action == import_folder_id;
+        const bool multiple = action == import_files_id;
         ComPtr<IFileOpenDialog> dialog;
         check(CoCreateInstance(__uuidof(FileOpenDialog), nullptr, CLSCTX_INPROC_SERVER,
                                IID_PPV_ARGS(&dialog)), "Open file picker");
         constexpr COMDLG_FILTERSPEC types[] = {{L"MP4 video", L"*.mp4"}};
-        check(dialog->SetFileTypes(static_cast<UINT>(std::size(types)), types), "Set the file picker filter");
-        check(dialog->SetTitle(L"Choose a wallpaper video"), "Set the file picker title");
-        check(dialog->SetOptions(FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST),
+        if (!folder) check(dialog->SetFileTypes(static_cast<UINT>(std::size(types)), types), "Set file picker filter");
+        check(dialog->SetTitle(folder ? L"Import a wallpaper folder" : multiple ? L"Import videos" :
+                              id ? L"Locate video" : L"Choose a wallpaper video"), "Set the file picker title");
+        check(dialog->SetOptions(FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST |
+                                (multiple ? FOS_ALLOWMULTISELECT : 0) | (folder ? FOS_PICKFOLDERS : 0)),
               "Set file picker options");
         const HRESULT result = dialog->Show(window);
         if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return;
         check(result, "Choose a wallpaper video");
-        ComPtr<IShellItem> file;
-        check(dialog->GetResult(&file), "Get the selected video");
-        wchar_t* selected = nullptr;
-        check(file->GetDisplayName(SIGDN_FILESYSPATH, &selected), "Read the video path");
-        const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> path(selected, CoTaskMemFree);
-        set_clip(path.get());
+        ComPtr<IShellItemArray> selection;
+        check(dialog->GetResults(&selection), "Get the selected videos");
+        DWORD count{};
+        check(selection->GetCount(&count), "Read the number of selected videos");
+        for (DWORD i = 0; i < count; ++i) {
+            ComPtr<IShellItem> file;
+            check(selection->GetItemAt(i, &file), "Get the selected video");
+            wchar_t* selected = nullptr;
+            check(file->GetDisplayName(SIGDN_FILESYSPATH, &selected), "Read the video path");
+            const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> path(selected, CoTaskMemFree);
+            if (folder || multiple) import_path(path.get());
+            else if (id) {
+                Request request;
+                request.command = Command::library_locate;
+                request.id = id;
+                request.clip = path.get();
+                issue(request);
+            } else set_clip(path.get());
+        }
+        if (folder || multiple) navigate(library_id);
     }
 
     void drop_clip(HDROP files) {
@@ -750,17 +880,58 @@ struct Gui::Impl {
             HDROP files;
             ~FinishDrop() { DragFinish(files); }
         } finish{files};
-        if (DragQueryFileW(files, 0xFFFFFFFF, nullptr, 0) != 1) {
-            action_error = L"Drop one MP4 video at a time.";
-            update_state();
+        const UINT count = DragQueryFileW(files, 0xFFFFFFFF, nullptr, 0);
+        for (UINT i = 0; i < count; ++i) {
+            const UINT size = DragQueryFileW(files, i, nullptr, 0);
+            std::wstring path(static_cast<size_t>(size) + 1, L'\0');
+            if (!DragQueryFileW(files, i, path.data(), size + 1)) continue;
+            path.resize(size);
+            if (count == 1 && !in_library() && !std::filesystem::is_directory(path)) {
+                set_clip(path);
+                return;
+            }
+            import_path(path);
+        }
+        navigate(library_id);
+    }
+
+    void options(HWND card, LibraryItem entry, POINT point) {
+        if (point.x == -1 && point.y == -1) {
+            RECT r{};
+            GetWindowRect(card, &r);
+            point = {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+        }
+        const HMENU menu = CreatePopupMenu();
+        if (!menu) return;
+        enum : UINT { use = 1, mark, reveal, locate, remove };
+        AppendMenuW(menu, MF_STRING, use, L"&Apply wallpaper");
+        AppendMenuW(menu, MF_STRING, mark, entry.favorite ? L"Remove from &favorites" : L"Add to &favorites");
+        AppendMenuW(menu, MF_STRING, reveal, L"Show in File &Explorer");
+        AppendMenuW(menu, MF_STRING, locate, L"&Locate file\u2026");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, remove, L"&Remove from library");
+        SetMenuDefaultItem(menu, use, FALSE);
+        const UINT action = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                                            point.x, point.y, window, nullptr);
+        DestroyMenu(menu);
+        Request request;
+        request.id = entry.id;
+        switch (action) {
+        case use: set_clip(entry.clip); return;
+        case mark: request.command = Command::library_favorite; request.enabled = !entry.favorite; break;
+        case reveal: {
+            PIDLIST_ABSOLUTE pidl{};
+            check(SHParseDisplayName(entry.clip.c_str(), nullptr, &pidl, 0, nullptr), "Find this video in Explorer");
+            const HRESULT hr = SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+            CoTaskMemFree(pidl);
+            check(hr, "Reveal this video in Explorer");
             return;
         }
-        const UINT size = DragQueryFileW(files, 0, nullptr, 0);
-        std::wstring path(static_cast<size_t>(size) + 1, L'\0');
-        if (DragQueryFileW(files, 0, path.data(), size + 1)) {
-            path.resize(size);
-            set_clip(path);
+        case locate: choose_clip(choose_id, entry.id); return;
+        case remove: request.command = Command::library_remove; break;
+        default: return;
         }
+        issue(request);
     }
 
     void show() {
@@ -814,14 +985,42 @@ struct Gui::Impl {
 
     void on_command(UINT id, UINT notification) {
         if (id >= home_id && id < nav_end) {
-            page = id;
-            reload();
-            layout();
-            for (const auto control : nav) InvalidateRect(control, nullptr, FALSE);
+            navigate(id);
             return;
         }
         if (id >= card_id && id - card_id < items.size()) {
-            if (!loading()) set_clip(items[id - card_id].clip);
+            if (!loading() && ((!selecting && notification == BN_CLICKED) || (in_library() && notification == BN_DBLCLK)))
+                set_clip(items[id - card_id].clip);
+            return;
+        }
+        switch (id) {
+        case search_id:
+            if (notification == EN_CHANGE) {
+                offset = 0;
+                reload();
+            } else if (notification == EN_SETFOCUS || notification == EN_KILLFOCUS)
+                InvalidateRect(window, nullptr, FALSE);
+            return;
+        case sort_id:
+            InvalidateRect(sort, nullptr, FALSE);
+            if (notification == CBN_SELCHANGE) {
+                offset = 0;
+                reload();
+            }
+            return;
+        case library_link_id: navigate(library_id); return;
+        case import_folder_id:
+        case import_files_id: choose_clip(id); return;
+        case cancel_id: command(Command::library_cancel); return;
+        case next_id:
+            if (offset + items.size() < total) {
+                offset += capacity();
+                reload();
+            }
+            return;
+        case previous_id:
+            offset -= std::min(offset, static_cast<unsigned>(capacity()));
+            reload();
             return;
         }
         if (id == favorite_id) {
@@ -903,6 +1102,27 @@ struct Gui::Impl {
         case WM_PRINTCLIENT: paint_background(reinterpret_cast<HDC>(wparam)); return 0;
         case WM_CTLCOLORSTATIC:
             return color_static(reinterpret_cast<HDC>(wparam), reinterpret_cast<HWND>(lparam));
+        case WM_MOUSEWHEEL:
+            if (in_library()) {
+                on_command(GET_WHEEL_DELTA_WPARAM(wparam) > 0 ? previous_id : next_id, BN_CLICKED);
+                return 0;
+            }
+            break;
+        case WM_CONTEXTMENU: {
+            const auto card = reinterpret_cast<HWND>(wparam);
+            const UINT id = GetDlgCtrlID(card);
+            if (id < card_id || id - card_id >= items.size()) break;
+            options(card, items[id - card_id], {GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+            return 0;
+        }
+        case WM_CTLCOLOREDIT:
+            if (!high_contrast) {
+                const auto dc = reinterpret_cast<HDC>(wparam);
+                SetBkColor(dc, field);
+                SetTextColor(dc, text_color);
+                return reinterpret_cast<LRESULT>(field_brush);
+            }
+            break;
         case WM_CTLCOLORLISTBOX:
             if (!high_contrast) {
                 const auto dc = reinterpret_cast<HDC>(wparam);
@@ -990,6 +1210,10 @@ struct Gui::Impl {
     skyline::Canvas canvas;
     int width{}, height{}, rail{}, left{}, body{}, hero{}, columns{};
     UINT page{home_id};
+    int rows{1};
+    unsigned offset{}, total{}, processed{};
+    bool importing{}, selecting{};
+    HWND search{}, sort{}, previous{}, next{}, view_all{}, cancel{}, import_files{}, import_folder{};
     std::array<HWND, std::size(pages)> nav{};
     std::array<HWND, max_cards> cards{};
     LibraryItem current;

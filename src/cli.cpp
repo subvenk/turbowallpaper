@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <iomanip>
+#include <sstream>
 #include <span>
 #include <utility>
 
@@ -23,6 +25,9 @@ constexpr std::wstring_view help =
     L"  resume            Resume the last selected clip.\r\n"
     L"  stop              Release playback and show the Windows background.\r\n"
     L"  gui               Open the TurboWallpaper window.\r\n"
+    L"  library add <file-or-folder> | list [--json] | favorites [--json] | cancel\r\n"
+    L"  library favorite <id> on|off | apply <id> | remove <id> | locate <id> <file>\r\n"
+    L"  palette [--json|refresh]   Show or rebuild the current wallpaper colors.\r\n"
     L"  startup on|off    Set whether TurboWallpaper launches at sign-in.\r\n"
     L"  play-during-fullscreen on|off\r\n"
     L"      Keep playing when a fullscreen app covers the selected display.\r\n"
@@ -93,6 +98,46 @@ Invocation parse(std::span<wchar_t*> arguments) {
         return invocation;
     }
     const std::wstring_view input(arguments.front());
+    if (input == L"library" || input == L"palette") {
+        auto& r = invocation.request;
+        auto a = arguments.subspan(1);
+        if (a.size() == 1 && is_help(a[0])) { invocation.show_help = true; return invocation; }
+        const std::wstring_view sub = a.empty() ? L"" : a.front();
+        if (input == L"palette") {
+            if (a.size() > 1 || (!a.empty() && sub != L"--json" && sub != L"refresh"))
+                throw UsageError("Usage: palette [--json|refresh]");
+            r.command = sub == L"refresh" ? Command::palette_refresh : Command::palette;
+            invocation.json = sub == L"--json";
+        } else if ((sub == L"list" || sub == L"favorites") &&
+                   (a.size() == 1 || (a.size() == 2 && std::wstring_view(a[1]) == L"--json"))) {
+            r.command = Command::library_list;
+            r.enabled = sub == L"favorites";
+            invocation.json = a.size() == 2;
+        } else if (sub == L"add" && a.size() == 2 && *a[1]) {
+            r.command = Command::library_add;
+            r.clip = std::filesystem::absolute(a[1]);
+        } else if (sub == L"cancel" && a.size() == 1) {
+            r.command = Command::library_cancel;
+        } else {
+            if (a.size() < 2) throw UsageError("Run turbowallpaper library --help for usage.");
+            for (auto c : std::wstring_view(a[1])) {
+                if (c < '0' || c > '9' || r.id > (INT64_MAX - (c - '0')) / 10ULL)
+                    throw UsageError("Invalid wallpaper ID.");
+                r.id = r.id * 10 + c - '0';
+            }
+            if (!r.id) throw UsageError("Wallpaper ID must be positive.");
+            if (sub == L"favorite" && a.size() == 3 && (std::wstring_view(a[2]) == L"on" || std::wstring_view(a[2]) == L"off")) {
+                r.command = Command::library_favorite;
+                r.enabled = std::wstring_view(a[2]) == L"on";
+            } else if (sub == L"apply" && a.size() == 2) r.command = Command::library_apply;
+            else if (sub == L"remove" && a.size() == 2) r.command = Command::library_remove;
+            else if (sub == L"locate" && a.size() == 3 && *a[2]) {
+                r.command = Command::library_locate;
+                r.clip = std::filesystem::absolute(a[2]);
+            } else throw UsageError("Invalid library command.");
+        }
+        return invocation;
+    }
     constexpr std::pair<std::wstring_view, Command> commands[] = {
         {L"set", Command::set},
         {L"monitors", Command::monitors},
@@ -182,7 +227,34 @@ std::wstring json_number(const std::optional<Number>& value) {
     return value ? std::to_wstring(*value) : L"null";
 }
 
-std::wstring status_json(const Status& status) {
+std::wstring hex_color(unsigned color) {
+    std::wostringstream out;
+    out << L"#" << std::hex << std::uppercase << std::setfill(L'0') << std::setw(6) << color;
+    return out.str();
+}
+
+std::wstring palette_json(const LibraryItem& item) {
+    if (item.palette == Palette{}) return L"null";
+    static constexpr const wchar_t* names[]{L"dominant",L"primary",L"secondary",L"highlight",L"neutral"};
+    std::wstring out = L"{";
+    for (size_t i=0; i<item.palette.size(); ++i) {
+        if (i) out += L",";
+        out += json_string(names[i]) + L":" + json_string(hex_color(item.palette[i]));
+    }
+    return out + L"}";
+}
+
+std::wstring item_json(const LibraryItem& item) {
+    return L"{\"id\":" + std::to_wstring(item.id) + L",\"clip\":" + json_string(item.clip.native()) +
+        L",\"favorite\":" + (item.favorite ? L"true" : L"false") +
+        L",\"width\":" + std::to_wstring(item.width) + L",\"height\":" + std::to_wstring(item.height) +
+        L",\"fps\":" + std::to_wstring(item.fps) + L",\"duration\":" + std::to_wstring(item.duration) +
+        L",\"codec\":" + json_string(item.codec) + L",\"error\":" + json_string(item.error) +
+        L",\"palette\":" + palette_json(item) + L"}";
+}
+
+std::wstring status_json(const Response& response) {
+    const auto& status = response.status;
     std::wstring result = L"{\"playback\":";
     result += json_string(playback_name(status.playback));
     result += L",\"clip\":" + (status.clip.empty() ? L"null" : json_string(status.clip.native()));
@@ -194,6 +266,10 @@ std::wstring status_json(const Status& status) {
     result += L",\"last_error\":" + json_string(status.last_error);
     result += L",\"frames_rendered\":" + json_number(status.frames.rendered);
     result += L",\"frames_dropped\":" + json_number(status.frames.dropped);
+    result += L",\"importing\":" + std::wstring(response.importing ? L"true" : L"false");
+    result += L",\"processed\":" + std::to_wstring(response.processed);
+    result += L",\"library_error\":" + json_string(response.library_error);
+    result += L",\"palette\":" + palette_json(response.current);
     result += L"}\r\n";
     return result;
 }
@@ -236,7 +312,7 @@ int run(const Invocation& invocation) {
     }
 
     const auto command = invocation.request.command;
-    const bool start = command == Command::set || command == Command::resume ||
+    const bool start = command >= Command::library_add || command == Command::set || command == Command::resume ||
                        command == Command::gui || command == Command::startup || command == Command::play_during_fullscreen;
     const auto response = send_request(invocation.request, start);
     if (response.result != Result::success) {
@@ -245,17 +321,54 @@ int run(const Invocation& invocation) {
     }
 
     switch (command) {
+    case Command::library_list: {
+        auto page = response;
+        auto query = invocation.request;
+        std::wstring output = invocation.json ? L"[" : L"";
+        for (;;) {
+            for (const auto& item : page.items) {
+                if (invocation.json) {
+                    if (query.offset) output += L",";
+                    output += item_json(item);
+                } else {
+                    output += std::to_wstring(item.id) + (item.favorite ? L" * " : L"   ") + item.clip.native();
+                    if (!item.error.empty()) output += L"  (" + item.error + L")";
+                    output += L"\r\n";
+                }
+                ++query.offset;
+            }
+            if (query.offset >= page.total) break;
+            if (page.items.empty()) throw std::runtime_error("Library page did not fit the controller response.");
+            page = send_request(query, false);
+            if (page.result != Result::success) throw std::runtime_error(utf8(page.error));
+        }
+        if (invocation.json) output += L"]\r\n";
+        write_output(STD_OUTPUT_HANDLE, output);
+        break;
+    }
+    case Command::palette:
+        if (invocation.json) write_output(STD_OUTPUT_HANDLE, palette_json(response.current) + L"\r\n");
+        else if (response.current.palette == Palette{}) write_output(STD_OUTPUT_HANDLE,
+            response.importing ? L"Analyzing wallpaper...\r\n" : L"No palette available.\r\n");
+        else for (auto c : response.current.palette) write_output(STD_OUTPUT_HANDLE, hex_color(c) + L"\r\n");
+        break;
+    case Command::library_add: case Command::palette_refresh:
+        write_output(STD_OUTPUT_HANDLE, L"Queued. Check progress with turbowallpaper status --json.\r\n");
+        break;
+    case Command::library_remove: case Command::library_favorite:
+    case Command::library_locate: case Command::library_cancel: break;
     case Command::monitors:
         write_output(STD_OUTPUT_HANDLE, monitor_text(response.displays));
         break;
     case Command::status:
+    case Command::library_apply:
     case Command::set:
     case Command::pause:
     case Command::resume:
     case Command::stop:
     case Command::startup:
     case Command::play_during_fullscreen:
-        write_output(STD_OUTPUT_HANDLE, invocation.json ? status_json(response.status) : status_text(response.status));
+        write_output(STD_OUTPUT_HANDLE, invocation.json ? status_json(response) : status_text(response.status));
         break;
     case Command::gui:
     case Command::exit:
