@@ -78,14 +78,21 @@ void Library::applied(const Path& path) noexcept {
     } catch (const std::exception& e) { report(wide(e.what())); }
 }
 
-void Library::status(Response& response, const Path& clip) const noexcept {
+void Library::status(Response& response, const Path& clip) noexcept {
     try {
-        if (!clip.empty()) response.current = catalog_.lookup(clip);
-        std::lock_guard guard(mutex_);
-        response.revision = revision_;
-        response.processed = processed_;
-        response.importing = active_ || !queue_.empty();
-        response.library_error = error_;
+        {
+            std::lock_guard guard(mutex_);
+            response.revision = revision_;
+            response.processed = processed_;
+            response.importing = active_ || !queue_.empty();
+            response.library_error = error_;
+        }
+        if (response.revision != cached_revision_ || selection_ != clip) {
+            current_ = clip.empty() ? LibraryItem{} : catalog_.lookup(clip);
+            selection_ = clip;
+            cached_revision_ = response.revision;
+        }
+        response.current = current_;
     } catch (const std::exception& e) { response.library_error = wide(e.what()); }
 }
 
@@ -142,8 +149,12 @@ void Library::process(const Work& work, std::stop_token stop) {
     if (!item.id || stop.stop_requested()) return;
     const auto stamp = fingerprint(item.clip);
     if (!work.force && catalog_.fresh(item, stamp) && present(item.thumbnail)) return;
-    item.thumbnail.clear();
-    item.error.clear();
+    // Do not reuse stale colors or dimensions if the file was replaced.
+    const auto id = item.id;
+    const auto clip = item.clip;
+    item = {};
+    item.id = id;
+    item.clip = clip;
     try {
         if (stamp.empty()) throw std::runtime_error("Missing or unavailable file");
         analyze(item, cache_, stop);

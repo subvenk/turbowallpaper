@@ -187,7 +187,7 @@ Overlay::Overlay(IDXGIDevice* device, IDCompositionDevice* compositor, IDComposi
 
 Overlay::~Overlay() = default;
 
-void Overlay::present(float width, float height, const VisualSettings& settings,
+bool Overlay::present(float width, float height, const VisualSettings& settings,
                       const AudioFrame& frame, float alpha, const Palette& colors) {
     auto& data = *impl_;
     // Only allocate and clear the portion of the screen occupied by the visualizer.
@@ -221,6 +221,7 @@ void Overlay::present(float width, float height, const VisualSettings& settings,
         data.attached = true;
     }
     if (resize || move) check(data.compositor->Commit(), "Commit overlay layout");
+    return result == S_OK;
 }
 
 } // namespace turbo

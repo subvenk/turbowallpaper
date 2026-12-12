@@ -66,6 +66,10 @@ public:
         taskbar_created_(RegisterWindowMessageW(L"TaskbarCreated")) {
         try {
             settings_ = load_settings(path_);
+        } catch (const std::exception& error) {
+            last_error_ = wide(error.what());
+        }
+        try {
             library_ = std::make_unique<Library>(path_.parent_path(), settings_.clip);
         } catch (const std::exception& error) {
             library_error_ = wide(error.what());
@@ -191,6 +195,8 @@ private:
             suspension(conditions(find_display(settings_.display_id))).empty());
         effects_.status(state);
         if (gui_) gui_->refresh(state);
+        // Refreshing the visible page may have requested missing thumbnails.
+        if (library_ && !state.importing) library_->status(state, settings_.clip);
         if (state.importing || pending_ || (intent_ == Intent::playing && (video_ || recovery_attempts_ < 3))) {
             if (!timer_running_) {
                 SetTimer(window_, playback_timer, 250, nullptr);

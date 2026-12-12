@@ -208,6 +208,7 @@ std::wstring encode(const Response& response) {
                << L' ' << response.overridden << L' ' << response.audio.available << L' ' << response.audio.silent
                << L' ' << response.rendering << L' ' << response.visual_frames << L' ' << std::quoted(response.visual_error);
         for (auto color : response.colors) visual << L' ' << color;
+        visual << L' ' << response.packet_age_us;
         std::wostringstream rows;
         size_t count{};
         for (const auto& item : response.items) {
@@ -274,6 +275,7 @@ Response decode_response(std::wstring wire, Command command) {
             response.visual = parse_visual(options);
             for (auto& color : response.colors)
                 if (!(input >> color)) throw std::runtime_error("Invalid visualizer palette.");
+            if (!(input >> std::ws).eof()) input >> response.packet_age_us;
         } else if (command == Command::visualizer) {
             throw std::runtime_error("Exit the older TurboWallpaper app and retry with the new version.");
         }

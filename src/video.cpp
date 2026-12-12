@@ -249,11 +249,11 @@ void Video::pause() {
     clear_visualizer();
 }
 
-void Video::visualize(const VisualSettings& settings, const AudioFrame& frame, float alpha, const Palette& colors) {
+bool Video::visualize(const VisualSettings& settings, const AudioFrame& frame, float alpha, const Palette& colors) {
     auto& video = *impl_;
     if (!video.visible || !video.playing || !settings.enabled || !settings.opacity || alpha <= 0) {
         clear_visualizer();
-        return;
+        return false;
     }
     try {
         if (!video.overlay) {
@@ -262,7 +262,7 @@ void Video::visualize(const VisualSettings& settings, const AudioFrame& frame, f
             video.overlay = std::make_unique<Overlay>(device.Get(), video.compositor.Get(), video.visual.Get());
         }
         const auto& bounds = video.display.bounds;
-        video.overlay->present(static_cast<float>(bounds.right - bounds.left),
+        return video.overlay->present(static_cast<float>(bounds.right - bounds.left),
                                static_cast<float>(bounds.bottom - bounds.top), settings, frame, alpha, colors);
     } catch (...) {
         clear_visualizer();

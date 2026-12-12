@@ -37,7 +37,7 @@ public:
     void layout(const Display& display, Fit fit);
     void play();
     void pause();
-    void visualize(const VisualSettings&, const AudioFrame&, float alpha, const Palette& colors);
+    bool visualize(const VisualSettings&, const AudioFrame&, float alpha, const Palette& colors);
     void clear_visualizer() noexcept;
     [[nodiscard]] FrameCounts frames() const;
     [[nodiscard]] double position() const;

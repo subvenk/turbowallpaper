@@ -76,6 +76,7 @@ void Resonance::status(Response& response) const {
     response.visual_error = error_;
     response.overridden = overridden_;
     response.visual_frames = frames_;
+    response.packet_age_us = packet_age_us_;
     response.rendering = alpha_ > 0;
     response.colors = alpha_ ? colors_ : to_;
     if (audio_) {
@@ -91,6 +92,7 @@ void Resonance::reset(Video* video) {
     if (video) video->clear_visualizer();
     shown_ = {};
     alpha_ = bass_ = 0;
+    packet_age_us_ = 0;
     last_sound_ = {};
 }
 
@@ -139,6 +141,8 @@ bool Resonance::render(Video& video) noexcept {
         if (!audio_) return false;
         const auto now = Clock::now();
         auto frame = audio_->snapshot();
+        packet_age_us_ = 0;
+        const auto stamp = frame.silent ? 0 : frame.packet_time;
         if (!frame.silent && frame.available) {
             last_sound_ = now;
             alpha_ = 1;
@@ -158,8 +162,17 @@ bool Resonance::render(Video& video) noexcept {
         }
         last_render_ = now;
         colors_ = blend(from_, to_, std::min(1.f, std::chrono::duration<float>(now-transition_).count()*2));
-        video.visualize(settings_, shown_, alpha_, colors_);
-        ++frames_;
+        if (video.visualize(settings_, shown_, alpha_, colors_)) {
+            ++frames_;
+            // Latest packet start to Present return. This excludes scan-out.
+            if (stamp) {
+                LARGE_INTEGER qpc, frequency;
+                QueryPerformanceFrequency(&frequency);
+                QueryPerformanceCounter(&qpc);
+                const auto age = qpc.QuadPart * (1000000.0 / frequency.QuadPart) - stamp / 10.0;
+                if (age > 0 && age < 10000000) packet_age_us_ = static_cast<unsigned>(age);
+            }
+        }
         schedule();
         return true;
     } catch (const std::exception& e) {

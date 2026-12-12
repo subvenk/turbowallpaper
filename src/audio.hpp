@@ -15,6 +15,7 @@ struct AudioFrame {
     float bass{}, level{};            // bass onset envelope and RMS level, 0..1
     bool available{}, silent{true};
     uint64_t sequence{};
+    uint64_t packet_time{}; // QPC in 100 ns units, zero if unavailable
     std::wstring error;
 };
 

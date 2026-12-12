@@ -19,7 +19,7 @@ class Overlay {
 public:
     Overlay(IDXGIDevice* device, IDCompositionDevice* compositor, IDCompositionVisual* video);
     ~Overlay();
-    void present(float width, float height, const VisualSettings& settings, const AudioFrame& frame,
+    bool present(float width, float height, const VisualSettings& settings, const AudioFrame& frame,
                  float alpha, const Palette& colors);
 private:
     struct Impl;

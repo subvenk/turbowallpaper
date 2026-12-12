@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(TurboWallpaper VERSION 0.2.0 LANGUAGES CXX RC)
+project(TurboWallpaper VERSION 0.3.0 LANGUAGES CXX RC)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "TurboWallpaper requires MSVC and an x64 Windows SDK.")
@@ -36,6 +36,10 @@ target_link_libraries(turbo-app PRIVATE turbo_control comctl32 dwmapi wtsapi32 u
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(turbo-library-tests tests/library_tests.cpp)
+    target_link_libraries(turbo-library-tests PRIVATE turbo_control)
+    add_test(NAME library COMMAND turbo-library-tests)
+    set_tests_properties(library PROPERTIES TIMEOUT 45)
     add_executable(turbo-visual-tests tests/visual_options_tests.cpp)
     target_link_libraries(turbo-visual-tests PRIVATE turbo_control)
     add_test(NAME visual-options COMMAND turbo-visual-tests)
