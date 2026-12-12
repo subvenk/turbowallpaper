@@ -5,9 +5,21 @@ behind the desktop icons on a chosen display, with a GUI and a PowerShell CLI.
 
 **[Download the Windows 11 x64 installer](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
 
+![Skyline dashboard with a wallpaper preview and recent clips](assets/skyline.png)
+
+## Library
+
+Use **Import files** or **Add folder** to index local MP4s, including subfolders.
+Search by filename, double-click a card to apply it, or right-click for favorites,
+relinking and removal. Removing a card leaves the original clip untouched.
+Successful playback also adds a clip automatically. Previews and five sampled
+colors are cached locally. The example artwork below isn't bundled.
+
+![Library showing sample wallpapers](assets/library.png)
+
 ## Demo
 
-The walkthrough shows how to apply and replace a wallpaper with **Choose
+This earlier version shows how to apply and replace a wallpaper with **Choose
 video**, see it play behind the desktop icons, and drag an MP4 into the app.
 
 https://github.com/user-attachments/assets/4e974e5b-8335-456f-a959-5e8fd84db86c
@@ -48,7 +60,20 @@ turbowallpaper resume
 turbowallpaper stop
 turbowallpaper gui
 turbowallpaper play-during-fullscreen on
+turbowallpaper library add "C:\Wallpapers"
+turbowallpaper library list --json
+turbowallpaper library favorite 1 on
+turbowallpaper library favorites
+turbowallpaper library apply 1
+turbowallpaper library locate 1 "C:\Wallpapers\Moved.mp4"
+turbowallpaper library remove 1
+turbowallpaper library cancel
+turbowallpaper palette --json
+turbowallpaper palette refresh
 ~~~
+
+Replace 1 with an ID from your library. Imports run in the background.
+Check `importing`, `processed` and `library_error` in JSON status for progress.
 
 Pause returns the display to its Windows background and keeps the video position
 for the current session. Resume replays the last clip if the session has been
