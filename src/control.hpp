@@ -1,6 +1,7 @@
 #pragma once
 
 #include "video.hpp"
+#include "models.hpp"
 
 #include <filesystem>
 #include <optional>
@@ -9,7 +10,11 @@
 
 namespace turbo {
 
-enum class Command : unsigned { status, monitors, set, pause, resume, stop, gui, startup, exit, play_during_fullscreen };
+enum class Command : unsigned {
+    status, monitors, set, pause, resume, stop, gui, startup, exit, play_during_fullscreen,
+    library_add, library_list, library_apply, library_favorite, library_remove, library_locate, library_cancel,
+    palette, palette_refresh
+};
 enum class Playback : unsigned { stopped, loading, playing, paused, suspended, error };
 enum class Result : unsigned { success, invalid, unavailable, failed };
 
@@ -19,6 +24,9 @@ struct Request {
     std::optional<unsigned> display;
     std::optional<Fit> fit;
     bool enabled{};
+    uint64_t id{};
+    std::wstring query, sort;
+    unsigned offset{}, limit{32};
 };
 
 struct Status {
@@ -38,6 +46,12 @@ struct Response {
     std::wstring error;
     Status status;
     std::vector<Display> displays;
+    LibraryItem current;
+    std::vector<LibraryItem> items;
+    unsigned total{}, processed{};
+    uint64_t revision{};
+    bool importing{};
+    std::wstring library_error;
 };
 
 // The CLI calls this only after parsing. A transport failure is returned as unavailable.
