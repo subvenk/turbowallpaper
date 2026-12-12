@@ -1,4 +1,6 @@
 #include "gui.hpp"
+#include "overlay.hpp"
+#include <commdlg.h>
 #include "gui_canvas.hpp"
 #include "native.hpp"
 #include "resource.h"
@@ -25,7 +27,7 @@ enum : UINT {
     choose_id = 100, display_id, fit_id, apply_id, toggle_id, stop_id, startup_id,
     tray_open_id, tray_exit_id, fullscreen_id, favorite_id, palette_id,
     import_files_id, import_folder_id, search_id, sort_id, previous_id, next_id, cancel_id, library_link_id,
-    home_id = 200, library_id, favorites_id, displays_id, settings_id, nav_end, card_id = 300
+    home_id = 200, library_id, favorites_id, visual_id, displays_id, settings_id, nav_end, card_id = 300
 };
 
 using skyline::Box;
@@ -39,6 +41,7 @@ constexpr Page pages[] = {
     {L"Home", L"\uE80F"},
     {L"Library", L"\uE8F1"},
     {L"Favorites", L"\uEB51"},
+    {L"Visualizer", L"\uE9D9"},
     {L"Displays", L"\uE7F4"},
     {L"Settings", L"\uE713"}
 };
@@ -247,6 +250,7 @@ struct Gui::Impl {
                            WS_TABSTOP | BS_AUTOCHECKBOX, fullscreen_id);
         startup = child(L"BUTTON", L"&Launch at sign-in", WS_TABSTOP | BS_AUTOCHECKBOX, startup_id);
         palette_refresh = child(L"BUTTON", L"Refresh &palette", WS_TABSTOP, palette_id);
+        initialize_visual();
         error_label = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
         DragAcceptFiles(window, TRUE);
         update_theme();
@@ -302,7 +306,7 @@ struct Gui::Impl {
             if (title_font) DeleteObject(title_font);
             title_font = new_title_font;
         }
-        for (const HWND combo : {display_select, fit_select, sort}) {
+        for (const HWND combo : {display_select, fit_select, sort, style_combo, color_combo, fps_combo, bands_combo, position_combo}) {
             SendMessageW(combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), px(31));
             SendMessageW(combo, CB_SETITEMHEIGHT, 0, px(29));
         }
@@ -320,6 +324,8 @@ struct Gui::Impl {
     bool in_library() const { return page == library_id || page == favorites_id; }
 
     int capacity() const { return in_library() ? columns * rows : columns; }
+
+#include "gui_visual.inc"
 
     void position_cards() {
         const bool grid = in_library();
@@ -380,6 +386,7 @@ struct Gui::Impl {
         place(fullscreen, left + 20, 89, body - 40, 44, preferences);
         place(startup, left + 20, 166, body - 40, 44, preferences);
         place(palette_refresh, left + 20, 295, 164, 38, preferences);
+        layout_visual();
         place(error_label, left, height - 59, body, 20);
         if (capacity() != old_capacity && IsWindowVisible(window)) {
             offset -= offset % capacity();
@@ -410,18 +417,18 @@ struct Gui::Impl {
                      DWRITE_TEXT_ALIGNMENT_CENTER);
         canvas.label(pages[page - home_id].title, rect(x, 12, w, 44), 26, ink, true);
         if (page == home_id) {
-            const float preview = static_cast<float>(hero);
-            const auto scene = rect(x, 66, w, preview);
+            const float image_height = static_cast<float>(hero);
+            const auto scene = rect(x, 66, w, image_height);
             canvas.box(scene, card, 14);
             if (!canvas.photo(current.thumbnail, scene, 14)) {
                 canvas.outline(scene, line, 14);
-                canvas.glyph(L"\uE714", rect(x, 66 + preview / 2 - 35, w, 34), 29, dim);
+                canvas.glyph(L"\uE714", rect(x, 66 + image_height / 2 - 35, w, 34), 29, dim);
                 canvas.label(status.clip.empty() ? L"Drop a video to set your wallpaper" : L"Preview unavailable",
-                             rect(x, 66 + preview / 2 + 3, w, 26), 16, dim, false, DWRITE_TEXT_ALIGNMENT_CENTER);
+                             rect(x, 66 + image_height / 2 + 3, w, 26), 16, dim, false, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
             if (current.width && !high_contrast) {
                 const float dx = w < 600 ? x + w - 121 : x + w - 107;
-                const float dy = w < 600 ? preview + 32 : preview + 90;
+                const float dy = w < 600 ? image_height + 32 : image_height + 90;
                 if (w < 600) canvas.box(rect(dx - 8, dy - 5, 121, 28), background, 14, .9f);
                 for (int i = 0; i < 5; ++i) {
                     Box swatch = rect(dx + 22.f * i, dy, 17, 17);
@@ -429,9 +436,9 @@ struct Gui::Impl {
                     canvas.outline(swatch, border, 8.5f);
                 }
             }
-            canvas.label(L"Recently used", rect(x, preview + 201, w, 30), 17, ink, true);
+            canvas.label(L"Recently used", rect(x, image_height + 201, w, 30), 17, ink, true);
             if (items.empty())
-                canvas.label(L"Applied videos will appear here.", rect(x, preview + 242, w, 36), 15, dim);
+                canvas.label(L"Applied videos will appear here.", rect(x, image_height + 242, w, 36), 15, dim);
         } else if (in_library()) {
             canvas.box(rect(x, 71, w - 182, 37), high_contrast ? bg : field, 8);
             canvas.outline(rect(x, 71, w - 182, 37), high_contrast ? ink : GetFocus() == search ? focus_color : border, 8);
@@ -445,6 +452,8 @@ struct Gui::Impl {
             auto count = total ? std::format(L"{}\u2013{} of {}", offset + 1, offset + items.size(), total) : L"0 videos";
             if (total && w >= 575) count += L"     \u00B7     Double-click to apply, right-click for options";
             canvas.label(count, rect(x, h - 99, w - 184, 33), 13, dim);
+        } else if (page == visual_id) {
+            paint_visual(ink, dim);
         } else if (page == displays_id) {
             canvas.box(rect(x, 66, w, 216), card, 13);
             canvas.label(selected_fit() == Fit::fill ? L"Fill crops the video to cover your display."
@@ -498,7 +507,7 @@ struct Gui::Impl {
         const bool pressed = enabled && (state & BST_PUSHED);
         const bool checked = (state & BST_CHECKED) != 0;
         const bool nav_button = id >= home_id && id < nav_end;
-        const bool checkbox = control == fullscreen || control == startup;
+        const bool checkbox = control == fullscreen || control == startup || control == pulse || control == power;
         const bool thumbnail = id >= card_id && id - card_id < items.size();
         const float w = static_cast<float>(item.rc.right - item.rc.left) * 96.f / dpi;
         const float h = static_cast<float>(item.rc.bottom - item.rc.top) * 96.f / dpi;
@@ -507,7 +516,7 @@ struct Gui::Impl {
         std::wstring label(caption);
         std::erase(label, L'&');
         if (!canvas.begin(item.hdc, item.rc, dpi)) return false;
-        const bool on_panel = nav_button || control == cancel || checkbox || control == apply || control == palette_refresh;
+        const bool on_panel = nav_button || control == cancel || (checkbox && page != visual_id) || control == apply || control == palette_refresh;
         canvas.box(rect(0, 0, w, h), on_panel ? panel : background);
         if (nav_button) {
             const bool selected = page == id;
@@ -539,7 +548,7 @@ struct Gui::Impl {
             if (info > 31)
                 canvas.label(metadata(entry), rect(11, h - 24, w - 22, 19), 12, entry.error.empty() ? secondary_text : error_color);
         } else {
-            const bool primary = enabled && (control == choose || control == apply || (control == import_files && in_library()));
+            const bool primary = enabled && (control == choose || control == apply || id == tab || (control == import_files && in_library()));
             const COLORREF fill = primary ? pressed ? blue_pressed : hovered ? blue_hover : blue
                                           : pressed ? panel : hovered ? border : field;
             const COLORREF ink = !enabled ? disabled_text : primary ? background : text_color;
@@ -548,6 +557,10 @@ struct Gui::Impl {
             const wchar_t* icon = control == choose ? L"\uE8B7" : control == stop ? L"\uE71A"
                 : control == toggle ? will_pause() ? L"\uE769" : L"\uE768"
                 : control == favorite ? current.favorite ? L"\uEB52" : L"\uEB51" : nullptr;
+            if (control == first_color || control == second_color) {
+                const auto sample = skyline::color(control == first_color ? visual.primary : visual.secondary);
+                canvas.box(rect(12, h / 2 - 8, 16, 16), sample, 8);
+            }
             const bool show_icon = icon && w >= 108;
             if (show_icon) canvas.glyph(icon, rect(9, 0, 20, h), 14, ink);
             canvas.label(label, rect(show_icon ? 29.f : 6.f, 0, w - (show_icon ? 38.f : 12.f), h),
@@ -606,7 +619,7 @@ struct Gui::Impl {
         GetClientRect(combo, &box);
         const bool enabled = IsWindowEnabled(combo) != FALSE;
         const bool focused = GetFocus() == combo || SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0);
-        FillRect(dc, &box, combo == sort ? background_brush : panel_brush);
+        FillRect(dc, &box, (combo == sort || page == visual_id) ? background_brush : panel_brush);
         rounded_box(dc, box, field, focused ? focus_color : border, px(9));
         RECT text_rect{box.left + px(12), box.top, box.right - px(29), box.bottom};
         draw_combo_text(dc, combo, text_rect, SendMessageW(combo, CB_GETCURSEL, 0, 0),
@@ -741,7 +754,16 @@ struct Gui::Impl {
     }
 
     void refresh(const Response& response) {
+        if (response.status.playback != status.playback || current.id != response.current.id ||
+            current.thumbnail != response.current.thumbnail || response.colors != colors ||
+            response.audio.available != audio.available || response.audio.silent != audio.silent) {
+            colors = response.colors;
+            audio = response.audio;
+            if (response.status.playback != Playback::playing) fade = 0;
+            InvalidateRect(preview, nullptr, FALSE);
+        }
         sync(response);
+        sync_visual(response);
         const auto old_choice = selected_display();
         const bool monitors_changed = !same_displays(monitors, response.displays);
         std::wstring draft_id;
@@ -788,7 +810,9 @@ struct Gui::Impl {
         set_text(reason, status.reason.empty() ? metadata(current) : status.reason);
         set_text(clip, status.clip.empty() ? L"No video selected" : status.clip.filename().native());
         set_text(toggle, will_pause() ? L"&Pause" : L"&Resume");
-        set_text(error_label, !action_error.empty() ? action_error : !status.last_error.empty() ? status.last_error : library_error);
+        set_text(error_label, !action_error.empty() ? action_error : !status.last_error.empty() ? status.last_error :
+                              !visual_error.empty() ? visual_error : library_error);
+        EnableWindow(scope, current.id != 0 && !loading());
         set_text(favorite, current.favorite ? L"Un&favorite" : L"&Favorite");
         EnableWindow(favorite, current.id != 0 && !loading());
         EnableWindow(palette_refresh, current.id != 0 && !loading());
@@ -811,6 +835,7 @@ struct Gui::Impl {
             if (request.command != Command::exit) refresh(response);
         } else {
             action_error = response.error;
+            if (request.command == Command::visualizer) sync_visual(response, true);
             update_state();
         }
     }
@@ -987,6 +1012,10 @@ struct Gui::Impl {
     }
 
     void on_command(UINT id, UINT notification) {
+        if (id >= visual_power_id && id < slider_id) {
+            visual_action(id, notification);
+            return;
+        }
         if (id >= home_id && id < nav_end) {
             navigate(id);
             return;
@@ -1134,6 +1163,15 @@ struct Gui::Impl {
                 return reinterpret_cast<LRESULT>(field_brush);
             }
             break;
+        case WM_HSCROLL: {
+            for (const auto& slider : sliders) {
+                if (reinterpret_cast<HWND>(lparam) != slider.control) continue;
+                const auto value = static_cast<unsigned>(SendMessageW(slider.control, TBM_GETPOS, 0, 0));
+                if (value != visual.*slider.member) visual_command(slider.option, std::to_wstring(value));
+                return 0;
+            }
+            break;
+        }
         case WM_MEASUREITEM: {
             auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);
             if (item.CtlType != ODT_COMBOBOX) break;
@@ -1142,6 +1180,7 @@ struct Gui::Impl {
         }
         case WM_DRAWITEM: {
             const auto& item = *reinterpret_cast<DRAWITEMSTRUCT*>(lparam);
+            if (item.hwndItem == preview) { paint_preview(item); return TRUE; }
             if (item.CtlType != ODT_COMBOBOX) break;
             draw_combo_item(item);
             return TRUE;
@@ -1149,6 +1188,8 @@ struct Gui::Impl {
         case WM_NOTIFY: {
             const auto& notice = *reinterpret_cast<NMHDR*>(lparam);
             if (high_contrast || notice.code != NM_CUSTOMDRAW) break;
+            if (notice.idFrom >= slider_id && notice.idFrom < slider_id + sliders.size())
+                return paint_slider(*reinterpret_cast<NMCUSTOMDRAW*>(lparam));
             wchar_t cls[32]{};
             GetClassNameW(notice.hwndFrom, cls, ARRAYSIZE(cls));
             if (_wcsicmp(cls, L"Button") != 0) break;
@@ -1234,6 +1275,10 @@ Gui::Gui(HINSTANCE instance, std::function<Response(const Request&)> execute)
 }
 
 Gui::~Gui() = default;
+
+void Gui::preview(const AudioFrame& frame, float alpha, const Palette& colors) noexcept {
+    impl_->preview_frame(frame, alpha, colors);
+}
 
 void Gui::show() { impl_->show(); }
 

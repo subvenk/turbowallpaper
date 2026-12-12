@@ -70,6 +70,7 @@ class Canvas {
     }
 
 public:
+    ID2D1RenderTarget* target() const { return target_.Get(); }
     void clear_stills() { stills_.clear(); }
     void release() {
         clear_stills();

@@ -7,6 +7,8 @@
 
 namespace turbo {
 
+struct AudioFrame;
+
 class Gui {
 public:
     Gui(HINSTANCE instance, std::function<Response(const Request&)> execute);
@@ -15,6 +17,7 @@ public:
     Gui& operator=(const Gui&) = delete;
 
     void show();
+    void preview(const AudioFrame& frame, float alpha, const Palette& colors) noexcept;
     void refresh(const Response& response);
     void restore_tray();
     bool handle_message(MSG& message);
