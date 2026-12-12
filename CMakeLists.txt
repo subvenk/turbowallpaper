@@ -19,8 +19,8 @@ target_include_directories(turbo_playback PUBLIC src)
 add_executable(turbo-smoke src/smoke.cpp)
 target_link_libraries(turbo-smoke PRIVATE turbo_playback)
 
-add_library(turbo_control STATIC src/pipe.cpp src/settings.cpp src/catalog.cpp)
-target_link_libraries(turbo_control PUBLIC turbo_playback advapi32 shell32 windowsapp winsqlite3)
+add_library(turbo_control STATIC src/pipe.cpp src/settings.cpp src/catalog.cpp src/analysis.cpp src/library.cpp)
+target_link_libraries(turbo_control PUBLIC turbo_playback advapi32 shell32 windowsapp winsqlite3 windowscodecs)
 
 add_executable(turbowallpaper src/cli.cpp)
 target_link_libraries(turbowallpaper PRIVATE turbo_control)
@@ -32,6 +32,9 @@ target_link_libraries(turbo-app PRIVATE turbo_control comctl32 dwmapi wtsapi32 u
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(turbo-analysis-tests tests/analysis_tests.cpp)
+    target_link_libraries(turbo-analysis-tests PRIVATE turbo_control)
+    add_test(NAME analysis COMMAND turbo-analysis-tests)
     add_executable(turbo-catalog-tests tests/catalog_tests.cpp)
     target_link_libraries(turbo-catalog-tests PRIVATE turbo_control)
     add_test(NAME catalog COMMAND turbo-catalog-tests)

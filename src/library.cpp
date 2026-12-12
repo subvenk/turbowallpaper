@@ -1,0 +1,195 @@
+#include "library.hpp"
+#include "analysis.hpp"
+#include "native.hpp"
+#include <algorithm>
+#include <objbase.h>
+
+namespace turbo {
+namespace fs = std::filesystem;
+namespace {
+std::wstring fingerprint(const fs::path& path) {
+    std::error_code ec;
+    const auto size = fs::file_size(path, ec);
+    if (ec) return {};
+    const auto time = fs::last_write_time(path, ec);
+    if (ec) return {};
+    return L"1:" + std::to_wstring(size) + L":" + std::to_wstring(time.time_since_epoch().count());
+}
+
+bool present(const fs::path& path) {
+    std::error_code ec;
+    return fs::is_regular_file(path, ec);
+}
+bool mp4(const fs::path& path) { return _wcsicmp(path.extension().c_str(), L".mp4") == 0; }
+void require_local(const fs::path& path) {
+    if (!path.is_absolute() || path.native().starts_with(L"\\\\") || GetDriveTypeW(path.root_path().c_str()) == DRIVE_REMOTE)
+        throw std::runtime_error("Choose a local file or folder.");
+}
+}
+
+Library::Library(const Path& dir, const Path& previous) : catalog_(dir), cache_(dir / L"thumbnails") {
+    if (catalog_.preference(L"initialized").empty()) {
+        if (!previous.empty()) catalog_.upsert(previous, true);
+        catalog_.preference(L"initialized", L"1");
+    }
+    if (!previous.empty() && catalog_.lookup(previous).id) queue({previous, false, true});
+    worker_ = std::thread([this] { loop(); });
+}
+
+Library::~Library() {
+    {
+        std::lock_guard guard(mutex_);
+        closing_ = true;
+        cancellation_.request_stop();
+    }
+    cv_.notify_one();
+    worker_.join();
+}
+
+void Library::report(std::wstring message) {
+    std::lock_guard guard(mutex_);
+    error_ = std::move(message);
+    ++revision_;
+}
+
+void Library::queue(Work work) {
+    std::lock_guard guard(mutex_);
+    if (!active_ && queue_.empty()) {
+        processed_ = 0;
+        error_.clear();
+    }
+    for (auto& pending : queue_) {
+        if (pending.path == work.path) {
+            pending.force |= work.force;
+            pending.existing &= work.existing;
+            return;
+        }
+    }
+    if (work.existing) queue_.push_front(std::move(work));
+    else queue_.push_back(std::move(work));
+    cv_.notify_one();
+}
+
+void Library::applied(const Path& path) noexcept {
+    try {
+        catalog_.upsert(path, true);
+        ++revision_;
+        queue({path, false, true});
+    } catch (const std::exception& e) { report(wide(e.what())); }
+}
+
+void Library::status(Response& response, const Path& clip) const noexcept {
+    try {
+        if (!clip.empty()) response.current = catalog_.lookup(clip);
+        std::lock_guard guard(mutex_);
+        response.revision = revision_;
+        response.processed = processed_;
+        response.importing = active_ || !queue_.empty();
+        response.library_error = error_;
+    } catch (const std::exception& e) { response.library_error = wide(e.what()); }
+}
+
+void Library::execute(const Request& request, Response& response, const Path& active) {
+    switch (request.command) {
+    case Command::library_add: {
+        require_local(request.clip);
+        if (!fs::is_directory(request.clip) && (!mp4(request.clip) || !present(request.clip)))
+            throw std::runtime_error("Choose an existing local MP4 or folder.");
+        queue({request.clip});
+        break;
+    }
+    case Command::library_list:
+        catalog_.list(request, response);
+        for (auto& item : response.items) {
+            const auto stamp = fingerprint(item.clip);
+            if (stamp.empty()) item.error = L"Missing or unavailable file";
+            else if (!catalog_.fresh(item, stamp) || (item.error.empty() && !present(item.thumbnail)))
+                queue({item.clip, false, true});
+        }
+        break;
+    case Command::library_cancel: {
+        std::lock_guard guard(mutex_);
+        queue_.clear();
+        cancellation_.request_stop();
+        cancellation_ = {};
+        ++revision_;
+        break;
+    }
+    case Command::library_locate:
+        require_local(request.clip);
+        if (!present(request.clip) || !mp4(request.clip)) throw std::runtime_error("Select an existing MP4.");
+        catalog_.edit(request);
+        queue({request.clip, true, true});
+        ++revision_;
+        break;
+    case Command::library_remove:
+    case Command::library_favorite:
+        catalog_.edit(request);
+        ++revision_;
+        break;
+    case Command::palette_refresh:
+        if (active.empty()) throw std::runtime_error("Select a wallpaper first.");
+        catalog_.upsert(active, false);
+        queue({active, true, true});
+        break;
+    default: break;
+    }
+    status(response, active);
+}
+
+void Library::process(const Work& work, std::stop_token stop) {
+    auto item = work.existing ? catalog_.lookup(work.path) : catalog_.upsert(work.path, false);
+    if (!item.id || stop.stop_requested()) return;
+    const auto stamp = fingerprint(item.clip);
+    if (!work.force && catalog_.fresh(item, stamp) && present(item.thumbnail)) return;
+    item.thumbnail.clear();
+    item.error.clear();
+    try {
+        if (stamp.empty()) throw std::runtime_error("Missing or unavailable file");
+        analyze(item, cache_, stop);
+    } catch (const std::exception& e) {
+        item.error = wide(e.what());
+    }
+    if (!stop.stop_requested()) {
+        catalog_.analyzed(item, stamp);
+        ++revision_;
+    }
+}
+
+void Library::loop() {
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    for (;;) {
+        Work work;
+        std::stop_token token;
+        {
+            std::unique_lock lock(mutex_);
+            active_ = false;
+            cv_.wait(lock, [&] { return closing_ || !queue_.empty(); });
+            if (closing_) break;
+            active_ = true;
+            work = std::move(queue_.front());
+            queue_.pop_front();
+            token = cancellation_.get_token();
+        }
+        try {
+            check(com, "Initialize media analysis");
+            if (!work.existing && fs::is_directory(work.path)) {
+                for (const auto& entry : fs::recursive_directory_iterator(work.path, fs::directory_options::skip_permission_denied)) {
+                    if (token.stop_requested()) break;
+                    std::error_code ec;
+                    if (mp4(entry.path()) && entry.is_regular_file(ec)) {
+                        process({entry.path()}, token);
+                        ++processed_;
+                    }
+                }
+            } else {
+                process(work, token);
+                ++processed_;
+            }
+        } catch (const std::exception& e) { report(wide(e.what())); }
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+}
+
+} // namespace turbo

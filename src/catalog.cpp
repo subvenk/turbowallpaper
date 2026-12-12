@@ -145,7 +145,8 @@ void Catalog::edit(const Request& r) {
 void Catalog::list(const Request& r, Response& response) {
     std::lock_guard guard(mutex_);
     const auto filter = fold(r.query);
-    const std::string where = "WHERE (?=0 OR favorite=1) AND instr(name,?)>0 ";
+    std::string where = "WHERE (?=0 OR favorite=1) AND instr(name,?)>0 ";
+    if (r.sort == L"applied") where += "AND recent>0 ";
     Query count(db_, ("SELECT COUNT(*) FROM clips " + where).c_str());
     count.bind(1, r.enabled);
     count.bind(2, filter);
