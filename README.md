@@ -16,7 +16,7 @@ back the cached still. No second video decoder runs for the preview.
 
 Open **Library**, change **Recently used** to **Built-in**, then double-click
 a scene. All eight wallpapers work offline. Each is a silent 16-second
-1080p30 H.264 loop.
+2560 × 1440 H.264 loop at 30 FPS.
 
 | Landscapes | Cities and skies |
 | --- | --- |
@@ -28,6 +28,11 @@ a scene. All eight wallpapers work offline. Each is a silent 16-second
 The first launch adds the scenes without changing your current wallpaper.
 Removing a card keeps it out of the library on restart. To bring it back,
 import the MP4 from `%LOCALAPPDATA%\TurboWallpaper\Wallpapers`.
+
+On OLED screens, the built-in scenes move bright features gradually and
+soften highlights. Some elements remain stationary, including the Windows
+icons and taskbar. Animation cannot prevent burn-in. Use a comfortable
+brightness and set Windows to turn off the screen when you're away.
 
 Use **Import files** or **Add folder** to index local MP4s, including subfolders.
 Search by filename, double-click a card to apply it, or right-click for favorites,
