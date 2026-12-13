@@ -1,6 +1,8 @@
 #include "library.hpp"
 #include "native.hpp"
 #include "resonance.hpp"
+#include "prism_settings.hpp"
+#include "photo.hpp"
 #include <mfapi.h>
 #include <chrono>
 #include <fstream>
@@ -129,16 +131,30 @@ int wmain(int argc, wchar_t** argv) {
         Request list;
         list.command = Command::library_list;
         list.sort = L"built-in";
-        list.limit = 12;
+        list.limit = 16;
         Response page;
         scenes.execute(list, page, {});
-        require(page.items.size() == 8, "Expected eight scenes.");
+        require(page.items.size() == 14, "Expected eight videos and six photos.");
+        unsigned photos{};
         for (const auto& item : page.items) {
+            if (is_photo(item.clip)) {
+                const auto settings = parse_prism(scenes.db().preference(L"prism:" + std::to_wstring(item.id)));
+                require(item.error.empty() && item.width == 2560 && item.height == 1440 &&
+                        item.codec == L"JPEG" && !item.fps && is_regular_file(item.thumbnail),
+                        "Expected a library-ready 1440p photo.");
+                require(settings.depth && settings.enabled && is_regular_file(settings.depth_map),
+                        "Expected authored depth settings for the bundled scene.");
+                const auto depth = decode_photo(settings.depth_map, 256);
+                require(depth.source_width == 2560 && depth.source_height == 1440, "Depth map dimensions differ.");
+                ++photos;
+                continue;
+            }
             require(fs::file_size(item.clip) > 100000, "Empty scene.");
             require(item.error.empty() && item.width == 2560 && item.height == 1440 &&
                     item.codec == L"H.264" && item.fps == 30 && item.duration == 16 &&
                     fs::is_regular_file(item.thumbnail), "Expected a playable 1440p30 scene.");
         }
+        require(photos == 6, "Expected six photos.");
         Request remove;
         remove.command = Command::library_remove;
         remove.id = page.items.front().id;
@@ -146,7 +162,7 @@ int wmain(int argc, wchar_t** argv) {
         scenes.install_scenes(module);
         Response after;
         scenes.execute(list, after, {});
-        require(after.total == 7, "Installing again restored a removed scene.");
+        require(after.total == 13, "Installing again restored a removed scene.");
         FreeLibrary(module);
         return 0;
     } catch (const std::exception& e) { std::cerr << e.what(); return 1; }

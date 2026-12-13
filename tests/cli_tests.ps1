@@ -17,12 +17,70 @@ function Invoke-Cli([int] $ExpectedCode, [string[]] $Arguments) {
 }
 
 $help = Invoke-Cli 0 @('--help')
-if ($help -notmatch 'set <clip\.mp4>' -or $help -notmatch 'status \[--json\]' -or
+if ($help -notmatch 'set <media>' -or $help -notmatch 'status \[--json\]' -or
     $help -notmatch 'play-during-fullscreen on\|off') {
     throw "Expected usage for set, status, and the fullscreen preference."
 }
 
 $null = Invoke-Cli 2 @('unknown')
+$null = Invoke-Cli 2 @('effects', 'fps', '240')
+$null = Invoke-Cli 2 @('particles', 'style', 'invalid')
+$null = Invoke-Cli 2 @('depth', 'strength', '-1')
+$null = Invoke-Cli 2 @('depth', 'install', '--yes')
+$null = Invoke-Cli 2 @('depth', 'uninstall', '--json')
+$null = Invoke-Cli 2 @('depth', 'clear-cache', 'all')
+$null = Invoke-Cli 2 @('depth', 'usage', '--yes')
+$oldProfile = $env:TURBOWALLPAPER_TEST_PROFILE
+$root = Join-Path ([IO.Path]::GetTempPath()) "TurboWallpaper-Depth-$([guid]::NewGuid())"
+try {
+    $env:TURBOWALLPAPER_TEST_PROFILE = $root
+    $usage = Invoke-Cli 0 @('depth','usage','--json') | ConvertFrom-Json
+    if ($usage.installed -ne $false -or $usage.engine_bytes -ne 0 -or $usage.cache_bytes -ne 0) {
+        throw 'New profile should have empty depth storage.'
+    }
+    $null = New-Item -ItemType Directory -Path "$root/depth-engine/.venv/Scripts","$root/depth-cache" -Force
+    # An incomplete installation must fail before any download and reach the CLI as an error.
+    if ((Invoke-Cli 1 @('depth','install')) -notmatch 'incomplete depth engine') {
+        throw 'Missing installer error.'
+    }
+    foreach ($name in '.venv/Scripts/python.exe','Prism-Depth.py','depth-anything-v2-small.onnx') {
+        [IO.File]::WriteAllText("$root/depth-engine/$name", 'fake')
+    }
+    [IO.File]::WriteAllText("$root/depth-cache/123.png", 'generated')
+    [IO.File]::WriteAllText("$root/depth-cache/my-photo.png", 'keep')
+    $usage = Invoke-Cli 0 @('depth','usage','--json') | ConvertFrom-Json
+    if (!$usage.installed -or $usage.engine_bytes -ne 12 -or $usage.cache_bytes -ne 9 -or $usage.cached_maps -ne 1) {
+        throw 'Unexpected depth usage.'
+    }
+    $null = Invoke-Cli 0 @('depth','install')
+    $null = Invoke-Cli 0 @('depth','clear-cache','--yes')
+    $usage = Invoke-Cli 0 @('depth','usage','--json') | ConvertFrom-Json
+    if (!$usage.installed -or $usage.cache_bytes -ne 0 -or !(Test-Path -LiteralPath "$root/depth-cache/my-photo.png")) {
+        throw 'Clearing cache should only remove generated maps.'
+    }
+    [IO.File]::WriteAllText("$root/depth-cache/123.png", 'generated')
+    $null = Invoke-Cli 0 @('depth','uninstall','--yes')
+    $usage = Invoke-Cli 0 @('depth','usage','--json') | ConvertFrom-Json
+    if ($usage.installed -or $usage.engine_bytes -ne 0 -or $usage.cache_bytes -ne 9) {
+        throw 'Uninstall should retain cached maps.'
+    }
+} finally {
+    & $Exe exit | Out-Null
+    $env:TURBOWALLPAPER_TEST_PROFILE = $oldProfile
+    if ((Split-Path $root -Parent) -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and
+        (Split-Path $root -Leaf) -like 'TurboWallpaper-Depth-*' -and (Test-Path -LiteralPath $root)) {
+        # The exit reply precedes the controller closing its SQLite handles.
+        for ($attempt = 0; $attempt -lt 30; $attempt++) {
+            try {
+                Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+                break
+            } catch [IO.IOException] {
+                if ($attempt -eq 29) { throw }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+    }
+}
 $null = Invoke-Cli 2 @('set')
 $null = Invoke-Cli 2 @('set', '--display')
 $null = Invoke-Cli 2 @('set', 'clip.mp4', '--display')

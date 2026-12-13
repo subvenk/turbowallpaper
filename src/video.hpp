@@ -12,6 +12,8 @@ namespace turbo {
 
 struct VisualSettings;
 struct AudioFrame;
+struct ParticleSettings;
+struct GradeSettings;
 
 enum class Fit { fill, contain };
 
@@ -31,7 +33,7 @@ struct HomePreview {
 
 class Video {
 public:
-    Video(const std::filesystem::path& path, const Display& display, Fit fit);
+    Video(const std::filesystem::path& path, const Display& display, Fit fit, bool processed = false);
     ~Video();
     Video(const Video&) = delete;
     Video& operator=(const Video&) = delete;
@@ -46,6 +48,16 @@ public:
     bool visualize(const VisualSettings&, const AudioFrame&, float alpha, const Palette& colors);
     void clear_visualizer() noexcept;
     void mirror(const HomePreview&) noexcept;
+    void depth_map(const std::filesystem::path&);
+    bool render(float x = 0, float y = 0, float strength = 0, bool invert = false,
+                float zoom = 0, float focus = 0);
+    bool is_photo() const noexcept;
+    bool processed() const noexcept;
+    std::wstring_view prism_error() const noexcept;
+    void grade(const GradeSettings&, const std::filesystem::path&);
+    bool particles(const ParticleSettings&, double elapsed, float bass, float fog = 0);
+    void clear_particles() noexcept;
+    void seek(double);
     [[nodiscard]] FrameCounts frames() const;
     [[nodiscard]] double position() const;
 

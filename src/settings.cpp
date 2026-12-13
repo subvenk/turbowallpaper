@@ -58,10 +58,23 @@ std::wstring startup_command() {
 } // namespace
 
 std::filesystem::path settings_path() {
+    if (const auto profile = test_profile_path(); !profile.empty()) return profile / L"settings.txt";
     PWSTR folder{};
     check(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &folder), "Find local app data");
     const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> release(folder, CoTaskMemFree);
     return std::filesystem::path(folder) / L"TurboWallpaper" / L"settings.txt";
+}
+
+std::filesystem::path test_profile_path() {
+    std::wstring value(32768, L'\0');
+    const auto size = GetEnvironmentVariableW(L"TURBOWALLPAPER_TEST_PROFILE", value.data(), DWORD(value.size()));
+    if (!size) return {};
+    if (size >= value.size()) throw std::runtime_error("The test profile path is too long.");
+    value.resize(size);
+    const auto path = std::filesystem::path(value).lexically_normal();
+    if (!path.is_absolute() || path.native().starts_with(L"\\\\"))
+        throw std::runtime_error("The test profile must be a local absolute path.");
+    return path;
 }
 
 Settings load_settings(const std::filesystem::path& path) {
@@ -112,12 +125,14 @@ void save_settings(const std::filesystem::path& path, const Settings& settings) 
 }
 
 bool startup_enabled() {
+    if (!test_profile_path().empty()) return false;
     if (packaged()) return packaged_startup();
     DWORD size{};
     return RegGetValueW(HKEY_CURRENT_USER, startup_key, startup_name, RRF_RT_REG_SZ, nullptr, nullptr, &size) == ERROR_SUCCESS;
 }
 
 void set_startup(bool enabled) {
+    if (!test_profile_path().empty()) throw std::runtime_error("Sign-in startup is unavailable in a test profile.");
     if (packaged()) {
         packaged_startup(enabled);
         return;

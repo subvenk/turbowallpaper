@@ -3,6 +3,7 @@
 #include "settings.hpp"
 #include "visual_options.hpp"
 #include "resonance.hpp"
+#include "prism_settings.hpp"
 
 #include <sddl.h>
 #include <array>
@@ -18,6 +19,7 @@ constexpr DWORD listener_count = 2;
 constexpr unsigned protocol = 1;
 constexpr unsigned library_protocol = 2;
 constexpr unsigned visual_protocol = 3;
+constexpr unsigned prism_protocol = 4;
 
 std::wstring logon_sid(HANDLE process) {
     HANDLE token_handle{};
@@ -37,7 +39,7 @@ std::wstring logon_sid(HANDLE process) {
 }
 
 struct Endpoint {
-    explicit Endpoint(std::wstring_view name = controller_pipe_name)
+    explicit Endpoint(std::wstring_view name = controller_pipe_name())
         : pipe(L"\\\\.\\pipe\\" + std::wstring(name) + L"." + sid),
           mutex(L"Local\\" + std::wstring(name) + L"." + sid) {}
 
@@ -113,13 +115,14 @@ bool send(HANDLE pipe, const std::wstring& value, HANDLE stopping, HANDLE event,
 std::wstring encode(const Request& request) {
     std::wostringstream wire;
     const bool extended = request.command >= Command::library_add;
+    const bool prism = request.command == Command::prism;
     const bool visual = request.command == Command::visualizer;
-    wire << (visual ? visual_protocol : extended ? library_protocol : protocol) << L' ' << static_cast<unsigned>(request.command) << L' '
+    wire << (prism ? prism_protocol : visual ? visual_protocol : extended ? library_protocol : protocol) << L' ' << static_cast<unsigned>(request.command) << L' '
          << std::quoted(request.clip.native()) << L' ' << request.display.value_or(0) << L' '
          << (request.fit ? static_cast<int>(*request.fit) : -1) << L' ' << request.enabled;
     if (extended) wire << L' ' << request.id << L' ' << request.offset << L' ' << request.limit
         << L' ' << std::quoted(request.query) << L' ' << std::quoted(request.sort);
-    if (visual) wire << L' ' << std::quoted(request.option) << L' ' << std::quoted(request.value);
+    if (visual || prism) wire << L' ' << std::quoted(request.option) << L' ' << std::quoted(request.value);
     return wire.str();
 }
 
@@ -130,9 +133,10 @@ Request decode_request(std::wstring wire) {
     int fit{};
     bool enabled{};
     if (!(input >> version >> command >> std::quoted(clip) >> display >> fit >> enabled) ||
-        version != (command == static_cast<unsigned>(Command::visualizer) ? visual_protocol :
+        version != (command == static_cast<unsigned>(Command::prism) ? prism_protocol :
+            command == static_cast<unsigned>(Command::visualizer) ? visual_protocol :
             command >= static_cast<unsigned>(Command::library_add) ? library_protocol : protocol) ||
-        command > static_cast<unsigned>(Command::visualizer) || fit < -1 || fit > 1 ||
+        command > static_cast<unsigned>(Command::prism) || fit < -1 || fit > 1 ||
         clip.find(L'\0') != std::wstring::npos) {
         throw std::runtime_error("Invalid or incompatible TurboWallpaper request.");
     }
@@ -140,8 +144,8 @@ Request decode_request(std::wstring wire) {
     if (version >= library_protocol && (!(input >> request.id >> request.offset >> request.limit >>
         std::quoted(request.query) >> std::quoted(request.sort)) || request.limit > 256))
         throw std::runtime_error("Invalid library query.");
-    if (version == visual_protocol && !(input >> std::quoted(request.option) >> std::quoted(request.value)))
-        throw std::runtime_error("Missing visualizer option.");
+    if (version >= visual_protocol && !(input >> std::quoted(request.option) >> std::quoted(request.value)))
+        throw std::runtime_error("Missing effect option.");
     if (!(input >> std::ws).eof()) throw std::runtime_error("Unexpected command fields.");
     request.command = static_cast<Command>(command);
     request.clip = clip;
@@ -210,6 +214,11 @@ std::wstring encode(const Response& response) {
                << L' ' << response.rendering << L' ' << response.visual_frames << L' ' << std::quoted(response.visual_error);
         for (auto color : response.colors) visual << L' ' << color;
         visual << L' ' << response.packet_age_us;
+        if (!response.prism_state.empty())
+            visual << L' ' << prism_protocol << L' ' << std::quoted(response.prism_state) << L' '
+                   << std::quoted(response.prism_path) << L' ' << std::quoted(response.prism_error) << L' '
+                   << response.prism_overridden << L' ' << response.prism_frames << L' '
+                   << std::quoted(response.prism_message) << L' ' << response.prism_depth_running;
         std::wostringstream rows;
         size_t count{};
         for (const auto& item : response.items) {
@@ -277,10 +286,18 @@ Response decode_response(std::wstring wire, Command command) {
             for (auto& color : response.colors)
                 if (!(input >> color)) throw std::runtime_error("Invalid visualizer palette.");
             if (!(input >> std::ws).eof()) input >> response.packet_age_us;
+            if (!(input >> std::ws).eof() &&
+                (!(input >> extension >> std::quoted(response.prism_state) >> std::quoted(response.prism_path) >>
+                   std::quoted(response.prism_error) >> response.prism_overridden >> response.prism_frames >>
+                   std::quoted(response.prism_message) >> response.prism_depth_running)
+                || extension != prism_protocol)) throw std::runtime_error("Invalid Prism status.");
         } else if (command == Command::visualizer) {
             throw std::runtime_error("Exit the older TurboWallpaper app and retry with the new version.");
         }
     }
+    if (command == Command::prism && response.prism_state.empty() &&
+        (response.result == Result::success || response.error.find(L"incompatible") != std::wstring::npos))
+        throw std::runtime_error("Exit the older TurboWallpaper app and retry with the new version.");
     if (command >= Command::library_add && !response.revision &&
         (response.error.empty() || response.error.find(L"incompatible") != std::wstring::npos))
         throw std::runtime_error("Exit the older TurboWallpaper app and retry with the new version.");
@@ -330,6 +347,11 @@ Response offline(const Request& request) {
                 Resonance effects;
                 effects.select(catalog, response.current);
                 effects.status(response);
+                const auto option = response.current.id ?
+                    catalog.preference(L"prism:" + std::to_wstring(response.current.id)) : L"";
+                response.prism_overridden = !option.empty();
+                response.prism_state = serialize_prism(parse_prism(option.empty() ? catalog.preference(L"prism") : option));
+                response.prism_path = L"idle";
             }
         } catch (const std::exception& error) {
             response.status.last_error = wide(error.what());
@@ -345,6 +367,17 @@ Response offline(const Request& request) {
 }
 
 } // namespace
+
+std::wstring controller_pipe_name() {
+    const auto profile = test_profile_path();
+    if (profile.empty()) return L"TurboWallpaper";
+    uint64_t hash = 14695981039346656037ull;
+    for (const auto c : profile.native()) {
+        hash ^= static_cast<uint16_t>(c);
+        hash *= 1099511628211ull;
+    }
+    return L"TurboWallpaper.Isolated." + std::to_wstring(hash);
+}
 
 std::unique_ptr<Handle> claim_controller() {
     const Endpoint endpoint;
@@ -428,7 +461,7 @@ PipeServer::PipeServer(Dispatch dispatch, std::wstring_view name)
 PipeServer::~PipeServer() = default;
 
 Response send_request(const Request& request, bool start_if_missing) {
-    return send_request(request, start_if_missing, controller_pipe_name);
+    return send_request(request, start_if_missing, controller_pipe_name());
 }
 
 Response send_request(const Request& request, bool start_if_missing, std::wstring_view pipe_name) {

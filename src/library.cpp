@@ -1,6 +1,8 @@
 #include "library.hpp"
 #include "analysis.hpp"
 #include "native.hpp"
+#include "prism_settings.hpp"
+#include "photo.hpp"
 #include <algorithm>
 #include <objbase.h>
 
@@ -20,10 +22,28 @@ bool present(const fs::path& path) {
     std::error_code ec;
     return fs::is_regular_file(path, ec);
 }
-bool mp4(const fs::path& path) { return _wcsicmp(path.extension().c_str(), L".mp4") == 0; }
 void require_local(const fs::path& path) {
     if (!path.is_absolute() || path.native().starts_with(L"\\\\") || GetDriveTypeW(path.root_path().c_str()) == DRIVE_REMOTE)
         throw std::runtime_error("Choose a local file or folder.");
+}
+
+void extract_scene(HMODULE module, int id, const fs::path& path) {
+    if (fs::is_regular_file(path)) return;
+    const auto resource = FindResourceW(module, MAKEINTRESOURCEW(id), RT_RCDATA);
+    if (!resource) throw std::runtime_error("Missing bundled wallpaper.");
+    const auto bytes = SizeofResource(module, resource);
+    const auto data = LockResource(LoadResource(module, resource));
+    if (!data || !bytes) throw std::runtime_error("Cannot read bundled wallpaper.");
+    auto temp = path;
+    temp += L"." + std::to_wstring(GetCurrentProcessId()) + L".part";
+    HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check_win(file != INVALID_HANDLE_VALUE, "Create bundled wallpaper");
+    DWORD written{};
+    const bool ok = WriteFile(file, data, bytes, &written, nullptr) && written == bytes;
+    if (!CloseHandle(file) || !ok || !MoveFileW(temp.c_str(), path.c_str())) {
+        DeleteFileW(temp.c_str());
+        throw std::runtime_error("Cannot install bundled wallpaper.");
+    }
 }
 }
 
@@ -53,34 +73,40 @@ void Library::install_scenes(HMODULE module) noexcept {
         L"Sakura", L"Solar Eclipse", L"Lunar Peaks", L"Golden Mist", L"Ultraviolet" };
     try {
         constexpr auto key = L"scenes-v1";
-        if (!catalog_.preference(key).empty()) return;
         const auto folder = cache_.parent_path() / L"Wallpapers";
         fs::create_directories(folder);
-        for (int i = int(std::size(names)) - 1; i >= 0; --i) {
-            const auto path = folder / (std::wstring(names[i]) + L".mp4");
-            auto resource = FindResourceW(module, MAKEINTRESOURCEW(201 + i), RT_RCDATA);
-            if (!resource) throw std::runtime_error("Missing bundled wallpaper.");
-            const auto bytes = SizeofResource(module, resource);
-            const auto data = static_cast<const char*>(LockResource(LoadResource(module, resource)));
-            if (!data || !bytes) throw std::runtime_error("Cannot read bundled wallpaper.");
-            if (!fs::exists(path)) {
-                // Publish only complete clips. Never replace an existing file.
-                auto temp = path;
-                temp += L"." + std::to_wstring(GetCurrentProcessId()) + L".part";
-                HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                                          FILE_ATTRIBUTE_NORMAL, nullptr);
-                check_win(file != INVALID_HANDLE_VALUE, "Create bundled wallpaper");
-                DWORD written{};
-                const bool ok = WriteFile(file, data, bytes, &written, nullptr) && written == bytes;
-                if (!CloseHandle(file) || !ok || !MoveFileW(temp.c_str(), path.c_str())) {
-                    DeleteFileW(temp.c_str());
-                    throw std::runtime_error("Cannot install bundled wallpaper.");
-                }
+        if (catalog_.preference(key).empty()) {
+            for (int i = int(std::size(names)) - 1; i >= 0; --i) {
+                const auto path = folder / (std::wstring(names[i]) + L".mp4");
+                extract_scene(module, 201 + i, path);
+                catalog_.upsert(path, false);
+                queue({path, false, true});
             }
-            catalog_.upsert(path, false);
-            queue({path, false, true});
+            catalog_.preference(key, L"1");
         }
-        catalog_.preference(key, L"1");
+        if (FindResourceW(module, MAKEINTRESOURCEW(221), RT_RCDATA) &&
+            catalog_.preference(L"prism-scenes-v1").empty()) {
+            constexpr const wchar_t* photos[]{L"Bayside", L"Ronin", L"Event Horizon", L"Silent Summit",
+                                               L"Neon District", L"Emberfall"};
+            const auto maps = cache_.parent_path() / L"Built-in Depth";
+            fs::create_directories(maps);
+            for (int i = int(std::size(photos)) - 1; i >= 0; --i) {
+                const auto path = folder / (std::wstring(photos[i]) + L".jpg");
+                const auto depth = maps / (std::wstring(photos[i]) + L".png");
+                extract_scene(module, 221 + i * 2, path);
+                extract_scene(module, 222 + i * 2, depth);
+                const auto item = catalog_.upsert(path, false);
+                const auto options = L"prism:" + std::to_wstring(item.id);
+                if (catalog_.preference(options).empty()) {
+                    PrismSettings configured;
+                    configured.enabled = configured.depth = true;
+                    configured.depth_map = depth;
+                    catalog_.preference(options, serialize_prism(configured));
+                }
+                queue({path, false, true});
+            }
+            catalog_.preference(L"prism-scenes-v1", L"1");
+        }
         ++revision_;
     } catch (const std::exception& error) {
         report(wide(error.what()));
@@ -141,8 +167,8 @@ void Library::execute(const Request& request, Response& response, const Path& ac
     switch (request.command) {
     case Command::library_add: {
         require_local(request.clip);
-        if (!fs::is_directory(request.clip) && (!mp4(request.clip) || !present(request.clip)))
-            throw std::runtime_error("Choose an existing local MP4 or folder.");
+        if (!fs::is_directory(request.clip) && (!supported_wallpaper(request.clip) || !present(request.clip)))
+            throw std::runtime_error("Choose an existing local MP4, PNG, JPEG, BMP, TIFF or folder.");
         queue({request.clip});
         break;
     }
@@ -165,7 +191,8 @@ void Library::execute(const Request& request, Response& response, const Path& ac
     }
     case Command::library_locate:
         require_local(request.clip);
-        if (!present(request.clip) || !mp4(request.clip)) throw std::runtime_error("Select an existing MP4.");
+        if (!present(request.clip) || !supported_wallpaper(request.clip))
+            throw std::runtime_error("Select an existing MP4, PNG, JPEG, BMP or TIFF.");
         catalog_.edit(request);
         queue({request.clip, true, true});
         ++revision_;
@@ -230,7 +257,7 @@ void Library::loop() {
                 for (const auto& entry : fs::recursive_directory_iterator(work.path, fs::directory_options::skip_permission_denied)) {
                     if (token.stop_requested()) break;
                     std::error_code ec;
-                    if (mp4(entry.path()) && entry.is_regular_file(ec)) {
+                    if (supported_wallpaper(entry.path()) && entry.is_regular_file(ec)) {
                         process({entry.path()}, token);
                         ++processed_;
                     }

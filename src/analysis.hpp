@@ -12,7 +12,8 @@ void analyze(LibraryItem& item, const std::filesystem::path& cache_dir, std::sto
 
 namespace analysis {
 std::array<unsigned, 5> palette(std::span<const unsigned> rgb);
-void trim_cache(const std::filesystem::path& dir, uintmax_t budget = 256ull * 1024 * 1024);
+void trim_cache(const std::filesystem::path& dir, uintmax_t budget = 256ull * 1024 * 1024,
+                std::wstring_view extension = L".jpg");
 }
 
 } // namespace turbo

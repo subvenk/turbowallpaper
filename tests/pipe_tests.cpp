@@ -1,5 +1,6 @@
 #include "pipe.hpp"
 #include "native.hpp"
+#include "prism_settings.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -40,6 +41,14 @@ void test_overlapping_requests() {
             response.visual_frames = 999;
             response.audio.available = true;
             response.colors[3] = 0x345678;
+        } else if (request.command == Command::prism && request.option == L"depth.import") {
+            PrismSettings settings;
+            set_prism(settings, request.option, request.value);
+            response.revision = 4;
+            response.prism_state = serialize_prism(settings);
+            response.prism_path = L"photo";
+            response.prism_overridden = true;
+            response.prism_frames = 99;
         } else if (request.command == Command::library_list && request.offset == 42) {
             response.revision = 2;
             response.total = 43;
@@ -86,6 +95,13 @@ void test_overlapping_requests() {
         "visualizer round trip");
     require(page.items.size() == 1 && page.total == 43 && page.items.front().id == 99 &&
         page.current.palette[1] == 0x443322 && page.current.clip == page.items.front().clip, "page round trip");
+    Request depth;
+    depth.command = Command::prism;
+    depth.option = L"depth.import";
+    depth.value = L"C:\\Wallpapers\\Depth Maps\\\u6d77.png";
+    const auto prism = send_request(depth, false, name);
+    require(prism.result == Result::success && prism.prism_path == L"photo" && prism.prism_overridden &&
+        prism.prism_frames == 99 && parse_prism(prism.prism_state).depth_map == depth.value, "Prism round trip");
 
     require(quick_finished && set_still_loading, "toggle and status should finish while the first request is pending");
     require(updated.result == Result::success && updated.status.play_during_fullscreen,

@@ -1,5 +1,8 @@
 #include "control.hpp"
+#include "depth_installer.hpp"
+#include "settings.hpp"
 #include "visual_options.hpp"
+#include "prism_settings.hpp"
 #include "native.hpp"
 
 #include <algorithm>
@@ -8,6 +11,8 @@
 #include <sstream>
 #include <span>
 #include <utility>
+#include <fstream>
+#include <format>
 
 namespace {
 
@@ -18,8 +23,8 @@ constexpr std::wstring_view help =
     L"\r\n"
     L"Usage: turbowallpaper <command>\r\n"
     L"\r\n"
-    L"  set <clip.mp4> [--display <number>] [--fit fill|contain]\r\n"
-    L"      Loop a local MP4 on the selected display.\r\n"
+    L"  set <media> [--display <number>] [--fit fill|contain]\r\n"
+    L"      Apply a local MP4, JPEG, PNG, BMP or TIFF.\r\n"
     L"  monitors          List the display numbers for set.\r\n"
     L"  status [--json]   Show wallpaper and playback information.\r\n"
     L"  pause             Pause the video and show the Windows background.\r\n"
@@ -35,6 +40,18 @@ constexpr std::wstring_view help =
     L"  visualizer fps 15|30|60 | bands 32|64|128 | position bottom-center\r\n"
     L"  visualizer sensitivity|smoothing|opacity|glow|intensity|decay 0..100\r\n"
     L"  visualizer width 10..100 | height 3..50 | spacing 0..90 | thickness 1..12\r\n"
+    L"  effects on|off|reset|save|global|status [--json]\r\n"
+    L"  effects brightness|contrast|saturation|temperature -100..100\r\n"
+    L"  bloom on|off | intensity|threshold|radius 0..100\r\n"
+    L"  particles on|off | style rain|snow|petals|fireflies|embers|dust|stars|bokeh\r\n"
+    L"  depth generate|cancel | import <map.png> | on|off | strength 0..100 | invert on|off\r\n"
+    L"  depth install              Download and verify the optional local AI engine.\r\n"
+    L"  depth usage [--json]       Show engine and generated map storage.\r\n"
+    L"  depth uninstall [--yes]    Remove the AI engine and retain cached maps.\r\n"
+    L"  depth clear-cache [--yes]  Delete generated maps only.\r\n"
+    L"  camera mode still|cinematic|mouse|breathing|orbit|music|hybrid\r\n"
+    L"  preset list | apply <name> | save <name> | remove <name>\r\n"
+    L"  preset rename <name> <new-name> | export <name> <file.json> | import <file.json>\r\n"
     L"  startup on|off    Set whether TurboWallpaper launches at sign-in.\r\n"
     L"  play-during-fullscreen on|off\r\n"
     L"      Keep playing when a fullscreen app covers the selected display.\r\n"
@@ -53,6 +70,44 @@ struct Invocation {
 
 bool is_help(std::wstring_view argument) {
     return argument == L"--help" || argument == L"-h";
+}
+
+void read_preset(Request& request, const std::filesystem::path& file) {
+    if (std::filesystem::file_size(file) > 65536) throw UsageError("Preset file exceeds 64 KiB.");
+    std::ifstream source(file, std::ios::binary);
+    if (!source) throw UsageError("Cannot read the preset.");
+    const std::string bytes{std::istreambuf_iterator<char>(source), {}};
+    std::wistringstream in(wide(bytes));
+    wchar_t ch{};
+    unsigned version{};
+    std::wstring field;
+    auto expect = [&](wchar_t expected) {
+        if (!(in >> ch) || ch != expected) throw UsageError("Invalid Prism preset JSON.");
+    };
+    auto label = [&](std::wstring_view expected) {
+        in >> std::ws;
+        if (in.peek() != L'"' || !(in >> std::quoted(field)) || field != expected)
+            throw UsageError("Invalid Prism preset field.");
+        expect(L':');
+    };
+    auto string = [&](std::wstring& value) {
+        in >> std::ws;
+        if (in.peek() != L'"' || !(in >> std::quoted(value)) ||
+            std::ranges::any_of(value, [](wchar_t c) { return c < 32; }))
+            throw UsageError("Invalid Prism preset value.");
+    };
+    expect(L'{');
+    label(L"version");
+    if (!(in >> version) || version != 1) throw UsageError("Incompatible preset version.");
+    expect(L',');
+    label(L"name");
+    string(request.value);
+    expect(L',');
+    label(L"settings");
+    string(request.query);
+    expect(L'}');
+    if (!(in >> std::ws).eof()) throw UsageError("Unexpected preset content.");
+    parse_prism(request.query);
 }
 
 unsigned display_number(std::wstring_view value) {
@@ -105,6 +160,62 @@ Invocation parse(std::span<wchar_t*> arguments) {
         return invocation;
     }
     const std::wstring_view input(arguments.front());
+    if (input == L"preset") {
+        if (arguments.size() == 2 && is_help(arguments[1])) { invocation.show_help = true; return invocation; }
+        if (arguments.size() < 2) throw UsageError("See preset --help.");
+        auto& r = invocation.request;
+        r.command = Command::prism;
+        const std::wstring_view action(arguments[1]);
+        r.option = L"preset." + std::wstring(action);
+        if (action == L"list" && arguments.size() == 2) return invocation;
+        if (arguments.size() == 3 && action == L"import") read_preset(r, arguments[2]);
+        else if (arguments.size() == 3 && (action == L"save" || action == L"apply" || action == L"remove"))
+            r.value = arguments[2];
+        else if (arguments.size() == 4 && action == L"rename") {
+            r.value = arguments[2];
+            r.query = arguments[3];
+        } else if (arguments.size() == 4 && action == L"export") {
+            r.value = arguments[2];
+            r.clip = std::filesystem::absolute(arguments[3]);
+        } else throw UsageError("See preset --help for accepted arguments.");
+        return invocation;
+    }
+    if (input == L"effects" || input == L"bloom" || input == L"particles" ||
+        input == L"depth" || input == L"camera") {
+        if (arguments.size() == 2 && is_help(arguments[1])) { invocation.show_help = true; return invocation; }
+        if (arguments.size() < 2 || arguments.size() > 3) throw UsageError("Specify an effect option and its value.");
+        auto& r = invocation.request;
+        r.command = Command::prism;
+        r.option = std::wstring(input) + L'.' + arguments[1];
+        if (r.option == L"depth.install" || r.option == L"depth.uninstall" || r.option == L"depth.clear-cache") {
+            if (arguments.size() == 3) {
+                if (r.option == L"depth.install" || std::wstring_view(arguments[2]) != L"--yes")
+                    throw UsageError("Unexpected depth argument.");
+                r.enabled = true;
+            }
+            r.id = (static_cast<uint64_t>(GetCurrentProcessId()) << 32) | GetTickCount();
+        } else if (r.option == L"depth.usage" || r.option == L"depth.status") {
+            r.option = L"depth.usage";
+            invocation.json = arguments.size() == 3;
+            if (invocation.json && std::wstring_view(arguments[2]) != L"--json")
+                throw UsageError("Use depth usage [--json].");
+        } else if (r.option == L"effects.status" || r.option == L"effects.save" ||
+            r.option == L"effects.global" || r.option == L"effects.reset" ||
+            r.option == L"depth.generate" || r.option == L"depth.cancel") {
+            invocation.json = arguments.size() == 3 && r.option == L"effects.status" &&
+                              std::wstring_view(arguments[2]) == L"--json";
+            if (arguments.size() == 3 && !invocation.json) throw UsageError("Unexpected effect argument.");
+        } else {
+            if (arguments.size() == 3) r.value = arguments[2];
+            if (!r.value.empty() && (r.option == L"depth.import" || r.option == L"effects.lut"))
+                r.value = std::filesystem::absolute(r.value).native();
+            try {
+                PrismSettings validation;
+                set_prism(validation, r.option, r.value);
+            } catch (const std::invalid_argument& e) { throw UsageError(e.what()); }
+        }
+        return invocation;
+    }
     if (input == L"visualizer") {
         auto a = arguments.subspan(1);
         if (a.empty()) throw UsageError("Specify a visualizer option or --help.");
@@ -296,6 +407,27 @@ std::wstring visual_status(const Response& response) {
     return out + L",\"palette\":" + palette_json(colors) + L"}";
 }
 
+std::wstring prism_status(const Response& response) {
+    if (response.prism_state.empty()) return L"null";
+    const auto options = parse_prism(response.prism_state);
+    const auto flag = [](bool value) { return value ? L"true" : L"false"; };
+    std::wstring json = L"{\"enabled\":";
+    json += flag(options.enabled);
+    json += L",\"bloom\":" + std::wstring(flag(options.bloom));
+    json += L",\"particles\":" + std::wstring(flag(options.particles));
+    json += L",\"depth\":" + std::wstring(flag(options.depth));
+    json += L",\"depth_running\":" + std::wstring(flag(response.prism_depth_running));
+    json += L",\"overridden\":" + std::wstring(flag(response.prism_overridden));
+    json += L",\"particle_style\":" + json_string(options.particle_style);
+    json += L",\"camera_mode\":" + json_string(options.camera_mode);
+    json += L",\"depth_map\":" + json_string(options.depth_map.native());
+    json += L",\"render_path\":" + json_string(response.prism_path);
+    json += L",\"frames\":" + std::to_wstring(response.prism_frames);
+    json += L",\"error\":" + json_string(response.prism_error);
+    json += L",\"settings\":" + json_string(response.prism_state);
+    return json + L"}";
+}
+
 std::wstring status_json(const Response& response) {
     const auto& status = response.status;
     std::wstring result = L"{\"playback\":";
@@ -314,6 +446,7 @@ std::wstring status_json(const Response& response) {
     result += L",\"library_error\":" + json_string(response.library_error);
     result += L",\"palette\":" + palette_json(response.current);
     result += L",\"visualizer\":" + visual_status(response);
+    result += L",\"effects\":" + prism_status(response);
     result += L"}\r\n";
     return result;
 }
@@ -349,6 +482,71 @@ std::wstring monitor_text(const std::vector<Display>& displays) {
     return result;
 }
 
+int show_depth_usage(bool json) {
+    const auto root = settings_path().parent_path();
+    const auto usage = depth_storage(root);
+    const bool installed = DepthInstaller::ready(root);
+    if (json) {
+        const auto number = [](auto n) { return n ? std::to_wstring(*n) : std::wstring(L"null"); };
+        write_output(STD_OUTPUT_HANDLE, std::format(
+            L"{{\"installed\":{},\"engine_bytes\":{},\"cache_bytes\":{},\"cached_maps\":{}}}\r\n",
+            installed, number(usage.engine), number(usage.cache),
+            usage.cache ? std::to_wstring(usage.maps) : L"null"));
+    } else {
+        write_output(STD_OUTPUT_HANDLE, std::format(L"AI depth: {}\r\nEngine: {}\r\nDepth cache: {}{}\r\n",
+            installed ? L"installed" : L"not installed", depth_size(usage.engine), depth_size(usage.cache),
+            usage.cache ? std::format(L" ({} map{})", usage.maps, usage.maps == 1 ? L"" : L"s") : L""));
+    }
+    if (usage.engine && usage.cache) return 0;
+    write_output(STD_ERROR_HANDLE, L"Could not read all depth storage locations.\r\n");
+    return 1;
+}
+
+int manage_depth(Request request) {
+    DWORD mode{};
+    if (request.option != L"depth.install" && !request.enabled) {
+        const auto input = GetStdHandle(STD_INPUT_HANDLE);
+        if (!GetConsoleMode(input, &mode) || !GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &mode))
+            throw UsageError("Use --yes to confirm this operation in a script.");
+        write_output(STD_ERROR_HANDLE, request.option == L"depth.uninstall" ?
+            L"Uninstall AI depth? Cached maps will be kept. [y/N] " :
+            L"Delete all generated depth maps? You will need to generate them again. [y/N] ");
+        wchar_t answer[32]{};
+        DWORD length{};
+        if (!ReadConsoleW(input, answer, 31, &length, nullptr)) return 1;
+        std::wstring text(answer, length);
+        text.resize(text.find_last_not_of(L" \r\n\t") + 1);
+        if (_wcsicmp(text.c_str(), L"y") && _wcsicmp(text.c_str(), L"yes")) {
+            write_output(STD_ERROR_HANDLE, L"Cancelled.\r\n");
+            return 1;
+        }
+        request.enabled = true;
+    }
+    const bool console = GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &mode) != FALSE;
+    bool showing = false;
+    for (;;) {
+        const auto response = send_request(request, request.option != L"depth.progress");
+        const auto& message = response.prism_message;
+        if (response.result != Result::success || !message.starts_with(L"busy")) {
+            if (showing) write_output(STD_ERROR_HANDLE, L"\r\n");
+            if (response.result != Result::success || message.empty() || message.starts_with(L"error ")) {
+                const auto error = response.result != Result::success ? response.error :
+                    message.empty() ? L"Depth controller unavailable." : message.substr(6);
+                write_output(STD_ERROR_HANDLE, error + L"\r\n");
+                return response.result == Result::unavailable ? 3 : 1;
+            }
+            write_output(STD_OUTPUT_HANDLE, message + L"\r\n");
+            return 0;
+        }
+        if (console && message.starts_with(L"busy ")) {
+            write_output(STD_ERROR_HANDLE, L"\rInstalling AI depth... " + message.substr(5) + L"%");
+            showing = true;
+        }
+        request.option = L"depth.progress";
+        Sleep(400);
+    }
+}
+
 int run(const Invocation& invocation) {
     if (invocation.show_help) {
         write_output(STD_OUTPUT_HANDLE, help);
@@ -356,6 +554,9 @@ int run(const Invocation& invocation) {
     }
 
     const auto command = invocation.request.command;
+    if (command == Command::prism && invocation.request.option == L"depth.usage")
+        return show_depth_usage(invocation.json);
+    if (command == Command::prism && invocation.request.id) return manage_depth(invocation.request);
     const bool start = command >= Command::library_add || command == Command::set || command == Command::resume ||
                        command == Command::gui || command == Command::startup || command == Command::play_during_fullscreen;
     const auto response = send_request(invocation.request, start);
@@ -365,6 +566,20 @@ int run(const Invocation& invocation) {
     }
 
     switch (command) {
+    case Command::prism:
+        if (invocation.request.option == L"preset.export") {
+            std::ofstream file(invocation.request.clip, std::ios::binary);
+            if (!file) throw std::runtime_error("Cannot write the requested preset file.");
+            file << utf8(L"{\"version\":1, \"name\":" + json_string(invocation.request.value) +
+                         L", \"settings\":" + json_string(response.prism_message) + L"}\n");
+            file.close();
+            if (!file) throw std::runtime_error("Cannot finish writing the preset.");
+        } else if (invocation.request.option == L"preset.list") {
+            write_output(STD_OUTPUT_HANDLE, response.prism_message);
+        } else write_output(STD_OUTPUT_HANDLE, invocation.json ? prism_status(response) + L"\r\n" :
+            L"Effects render path: " + response.prism_path + L"\r\n" +
+            (response.prism_error.empty() ? L"" : response.prism_error + L"\r\n"));
+        break;
     case Command::visualizer: {
         auto text = visual_status(response);
         if (!invocation.json) {

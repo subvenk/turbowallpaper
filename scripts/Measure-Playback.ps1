@@ -21,6 +21,7 @@ param(
     [ValidateRange(2,86400)][int] $DurationSeconds = 60,
     [Parameter(Mandatory)][ValidateSet('baseline','off','on','paused')][string] $Mode,
     [Parameter(Mandatory)][string] $Output,
+    [int] $ControllerId,
     [switch] $Prepare
 )
 
@@ -35,6 +36,10 @@ if (Test-Path -LiteralPath $Output) { throw "Choose a new CSV path. Already exis
 $expectedApp = Join-Path (Split-Path -LiteralPath $Exe) 'TurboWallpaper.App.exe'
 $controllers = @(Get-Process -Name TurboWallpaper.App -ErrorAction SilentlyContinue |
     Where-Object { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId })
+if ($ControllerId) {
+    if (!$env:TURBOWALLPAPER_TEST_PROFILE) { throw 'Selecting a controller ID requires an isolated test profile.' }
+    $controllers = @($controllers | Where-Object Id -eq $ControllerId)
+}
 if ($controllers.Count -ne 1 -or $controllers[0].Path -ine $expectedApp) {
     throw "Run exactly one isolated controller in this session at $expectedApp"
 }

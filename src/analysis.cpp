@@ -1,5 +1,6 @@
 #include "analysis.hpp"
 #include "native.hpp"
+#include "photo.hpp"
 
 #include <mfapi.h>
 #include <mfidl.h>
@@ -168,6 +169,48 @@ void encode(Frame& frame, const fs::path& path) {
     check(encoder->Commit(), "Save preview");
 }
 
+void save_preview(LibraryItem& item, Frame& frame, const fs::path& cache_dir, std::stop_token stop) {
+    fs::create_directories(cache_dir);
+    auto path = cache_dir / (std::to_wstring(item.id) + L".jpg");
+    const fs::path stage = path.native() + L".tmp";
+    try {
+        canceled(stop);
+        encode(frame, stage);
+        canceled(stop);
+        check_win(MoveFileExW(stage.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING), "Commit thumbnail");
+    } catch (...) {
+        std::error_code ignored;
+        fs::remove(stage, ignored);
+        throw;
+    }
+    item.thumbnail = path;
+    analysis::trim_cache(cache_dir);
+}
+
+void analyze_photo(LibraryItem& item, const fs::path& cache_dir, std::stop_token stop) {
+    const auto photo = decode_photo(item.clip, 1280);
+    canceled(stop);
+    Frame frame;
+    frame.width = photo.width;
+    frame.height = photo.height;
+    frame.bgr.resize(frame.width * frame.height * 3);
+    std::vector<unsigned> colors;
+    for (unsigned y = 0; y < frame.height; ++y) {
+        for (unsigned x = 0; x < frame.width; ++x) {
+            const auto pixel = y * frame.width + x;
+            const auto* bgra = photo.pixels.data() + pixel * 4;
+            std::copy_n(bgra, 3, frame.bgr.data() + pixel * 3);
+            if (y % 10 == 0 && x % 10 == 0)
+                colors.push_back((bgra[2] << 16) | (bgra[1] << 8) | bgra[0]);
+        }
+    }
+    item.width = photo.source_width;
+    item.height = photo.source_height;
+    item.codec = photo.format;
+    item.palette = analysis::palette(colors);
+    save_preview(item, frame, cache_dir, stop);
+}
+
 } // namespace
 
 std::array<unsigned, 5> analysis::palette(std::span<const unsigned> rgb) {
@@ -223,14 +266,14 @@ std::array<unsigned, 5> analysis::palette(std::span<const unsigned> rgb) {
     return {dominant.rgb(0), primary.rgb(.64), secondary.rgb(.5), primary.rgb(.89), Lab{dominant.l*.5}.rgb(.34)};
 }
 
-void analysis::trim_cache(const fs::path& dir, uintmax_t budget) {
+void analysis::trim_cache(const fs::path& dir, uintmax_t budget, std::wstring_view extension) {
     struct Entry { fs::path path; fs::file_time_type time; uintmax_t size; };
     std::vector<Entry> entries;
     uintmax_t total{};
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const auto& path = it->path();
-        if (path.extension() != L".jpg" || path.stem().native().find_first_not_of(L"0123456789") != std::wstring::npos ||
+        if (path.extension().native() != extension || path.stem().native().find_first_not_of(L"0123456789") != std::wstring::npos ||
             !it->is_regular_file(ec)) continue;
         const auto size = it->file_size(ec);
         if (ec) continue;
@@ -249,6 +292,10 @@ void analysis::trim_cache(const fs::path& dir, uintmax_t budget) {
 
 void analyze(LibraryItem& item, const fs::path& cache_dir, std::stop_token stop) {
     canceled(stop);
+    if (is_photo(item.clip)) {
+        analyze_photo(item, cache_dir, stop);
+        return;
+    }
     constexpr DWORD video = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
     ComPtr<IMFAttributes> attrs;
     check(MFCreateAttributes(&attrs, 1), "Create source reader settings");
@@ -323,20 +370,7 @@ void analyze(LibraryItem& item, const fs::path& cache_dir, std::stop_token stop)
     if (colors.empty()) throw std::runtime_error(decode_error);
     item.palette = analysis::palette(colors);
 
-    fs::create_directories(cache_dir);
-    auto path = cache_dir / (std::to_wstring(item.id) + L".jpg");
-    const fs::path stage = path.native() + L".tmp";
-    try {
-        encode(best, stage);
-        canceled(stop);
-        check_win(MoveFileExW(stage.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING), "Commit thumbnail");
-    } catch (...) {
-        std::error_code ignored;
-        fs::remove(stage, ignored);
-        throw;
-    }
-    item.thumbnail = path;
-    analysis::trim_cache(cache_dir);
+    save_preview(item, best, cache_dir, stop);
 }
 
 } // namespace turbo

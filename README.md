@@ -6,6 +6,8 @@ that matches the colors of your wallpaper. Use the native app or PowerShell.
 
 **[Download the Windows 11 x64 installer](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
 
+**[Try Prism v0.4.0-rc.1](https://github.com/subvenk/turbowallpaper/releases/tag/v0.4.0-rc.1)** for photo wallpapers, GPU effects and optional AI depth. The downloads above are for the stable release.
+
 ![Skyline dashboard with a wallpaper preview and recent clips](assets/skyline.png)
 
 While Home is in front, the preview shares the desktop video surface.
@@ -65,6 +67,49 @@ reconnects capture. Muted, exclusive or protected playback may produce no
 visuals. During silence the overlay fades away. Pausing or stopping releases
 the capture stream.
 
+## Prism effects
+
+In the v0.4.0 release candidate, open **Effects** to adjust color, bloom,
+weather and motion. **Hold to compare** shows the original. Use **Save for
+wallpaper** to keep a combination for one library entry.
+
+![Prism effects controls with a lake at sunset](assets/prism.png)
+
+Use **Choose media** to select an MP4 or a JPEG, PNG, BMP, or TIFF photo.
+Open **Effects → 3D Depth → Install AI depth** for an optional 155 MiB
+download. Apply a photo and select **Generate depth**. Your photo stays
+local and the generated map is cached. You can also use **Import map**
+with a grayscale PNG matching the photo's aspect ratio, without installing AI.
+Enable **GPU effects** and **3D depth**, then choose **Cinematic drift**.
+Lighter areas move more with the camera. Try inverted depth or background blur.
+[Automatic depth setup](docs/Prism-depth.md)
+
+PowerShell supports the same AI depth controls. Use `turbowallpaper depth install`
+to set up the engine and `turbowallpaper depth usage --json` to check storage.
+`turbowallpaper depth clear-cache` removes generated maps.
+`turbowallpaper depth uninstall` keeps the maps and removes the engine.
+Both removal commands ask for confirmation. Use `--yes` in scripts.
+
+The **Built-in** library filter includes six 1440p scenes with depth already
+authored. Apply Bayside, Ronin, Event Horizon, Silent Summit, Neon District,
+or Emberfall to try depth without installing the optional worker.
+
+~~~powershell
+turbowallpaper set "C:\Wallpapers\Mountains.jpg"
+turbowallpaper depth import "C:\Wallpapers\Mountains-depth.png"
+turbowallpaper depth on
+turbowallpaper effects on
+turbowallpaper camera mode cinematic
+turbowallpaper preset apply "Frozen Night"
+turbowallpaper effects save
+turbowallpaper effects status --json
+~~~
+
+Photo wallpapers render once when still. Overlay effects share the
+selected display's GPU and run at 30 FPS by default. Video grading and bloom
+use a separate GPU presentation path. If it fails, TurboWallpaper can use
+the ordinary video path and report which effects are unavailable.
+
 ## Demos
 
 Spectrum and waveform with sample artwork and simulated meter data.
@@ -90,7 +135,7 @@ or colors look wrong, stop the wallpaper and try an SDR H.264 clip.
    The installer is unsigned, so Windows may display a publisher warning.
 2. Pick a **Display** and a sizing mode. **Fill** crops the video to cover the
    screen. **Fit** keeps the entire frame in view.
-3. Select **Choose video** and open a local MP4, or drop the file into the window.
+3. Select **Choose media** in Prism (**Choose video** in v0.3.0), or drop a supported file into the window.
    Playback starts automatically.
 
 To change the monitor or sizing after selecting a clip, select **Apply display
