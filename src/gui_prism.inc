@@ -311,11 +311,11 @@ void layout_prism() {
     place(prism_particles, left, y, column - 92, 36, overview);
     place(prism_bloom, overview ? left + column - 84 : left, y, 84, 36, overview || bloom);
     place(prism_style, left + 76, y + 41, column - 76, 275, overview);
-    place(prism_brightness, left, y + 111, column, 24, overview);
-    place(prism_depth, overview ? x : left, y, column - 126, 36, (overview && photo) || depth);
+    place(prism_brightness, left, y + 90, column, 44, overview);
+    place(prism_depth, overview ? x : left, y, column - 134, 36, (overview && photo) || depth);
     place(prism_import, overview ? x + column - 126 : left + column - 126, y, 126, 36, (overview && photo) || depth);
     place(prism_camera, (overview ? x : left) + 76, y + 41, column - 76, 246, (overview && photo) || depth);
-    place(prism_strength, overview ? x : left, y + 111, column, 24, (overview && photo) || depth);
+    place(prism_strength, overview ? x : left, y + 90, column, 44, (overview && photo) || depth);
     place(prism_reactive, left + 2 * (body + 10) / 3, y + 96, (body - 20) / 3, 38, weather);
     place(prism_lut, left, y + 100, 122, 35, color);
     place(prism_lut_clear, left + 132, y + 100, 103, 35, color);
@@ -331,9 +331,11 @@ void layout_prism() {
     place(prism_rename_preset, x + 99, y + 67, 68, 36, presets);
     place(prism_remove_preset, x + 175, y + 67, 68, 36, presets);
     const int detail_width = (body - 20) / 3;
-    for (const auto& detail : prism_details)
-        place(detail.control, left + detail.column * (detail_width + 10), y + 20 + 46 * detail.row,
-              detail_width, 24, visible && prism_tab == detail.tab && (detail.tab != prism_depth_tab_id || photo));
+    for (const auto& detail : prism_details) {
+        if (detail.tab == prism_depth_tab_id) place(detail.control, x, y + 90, column, 44, depth);
+        else place(detail.control, left + detail.column * (detail_width + 10), y + 46 * detail.row,
+                   detail_width, 44, visible && prism_tab == detail.tab);
+    }
     const int action = (body - 16) / 3;
     place(prism_clear_cache, left + body - 118, y + 149, 110, 32, visible && prism_tab == prism_depth_tab_id);
     place(prism_reset, left, height - 100, action, 35, visible);
@@ -397,7 +399,7 @@ void sync_prism(const Response& response) {
     }
     prism_state = response.prism_state;
     update_prism();
-    if (page == prism_id) InvalidateRect(window, nullptr, FALSE);
+    if (page == prism_id && !dragging) InvalidateRect(window, nullptr, FALSE);
 }
 
 void prism_command(std::wstring option, std::wstring value = {}) {
@@ -415,7 +417,7 @@ void prism_command(std::wstring option, std::wstring value = {}) {
         const auto time = GetTickCount64();
         const bool slider = option == L"effects.brightness" || option == L"depth.strength" ||
             std::ranges::any_of(prism_details, [&](const auto& detail) { return option == detail.option; });
-        if (!slider || prism_last_edit != option || time - prism_last_edit_at > 550) {
+        if (!slider || prism_last_edit != option || (!dragging && time - prism_last_edit_at > 550)) {
             if (prism_history.size() == 24) prism_history.erase(prism_history.begin());
             prism_history.push_back(before.empty() ? serialize_prism({}) : before);
         }
@@ -597,6 +599,7 @@ void prism_action(UINT id, UINT notification) {
             update_prism_preset_buttons();
         }
         layout_prism();
+        update_hint();
         sync_home();
         InvalidateRect(window, nullptr, FALSE);
         for (auto control : prism_tabs) InvalidateRect(control, nullptr, FALSE);
@@ -647,12 +650,6 @@ void paint_prism(COLORREF card, COLORREF ink, COLORREF dim) {
     if (!canvas.photo(current.thumbnail, scene, 14))
         canvas.label(L"Apply a wallpaper to preview effects", scene, 16, dim, false, DWRITE_TEXT_ALIGNMENT_CENTER);
     if (prism_tab != prism_overview_id) {
-        const float stride = static_cast<float>((body - 20) / 3 + 10);
-        for (const auto& detail : prism_details) {
-              if (prism_tab != detail.tab || (prism_tab == prism_depth_tab_id && !is_photo(status.clip))) continue;
-            canvas.label(std::format(L"{}   {}", detail.label, detail.value(detail.position(prism))),
-                rect(x + detail.column * stride, y + 46 * detail.row, stride - 10, 20), 14, ink);
-        }
         if (prism_tab == prism_color_id && !prism.lut.empty())
             canvas.label(prism.lut.filename().native(), rect(x + 247, y + 100, w - 247, 35), 14, dim);
         if (prism_tab == prism_light_id)
@@ -675,7 +672,6 @@ void paint_prism(COLORREF card, COLORREF ink, COLORREF dim) {
                 L"155 MiB download · Runs locally";
             if (is_photo(status.clip)) {
                 canvas.label(L"Camera", rect(x, y + 41, 76, 32), 14, ink);
-                canvas.label(std::format(L"Depth strength   {}%", prism.strength), rect(x, y + 82, column, 27), 14, ink);
                 const auto detail = prism_depth_running ? L"Generating a depth map…" :
                     prism.depth_map.empty() ? L"Generate or import a depth map." : prism.depth_map.filename().native();
                 canvas.label(depth_ready ? detail : setup, rect(x2, y + 41, depth_ready ? column - 156 : column, 36), 14, dim);
@@ -687,11 +683,8 @@ void paint_prism(COLORREF card, COLORREF ink, COLORREF dim) {
         return;
     }
     canvas.label(L"Style", rect(x, y + 41, 76, 32), 14, ink);
-    canvas.label(std::format(L"Brightness   {:+}", prism.brightness), rect(x, y + 82, column, 27), 14, ink);
     if (is_photo(status.clip)) {
         canvas.label(L"Camera", rect(x2, y + 41, 76, 32), 14, ink);
-        canvas.label(std::format(L"Depth strength   {}%", prism.strength),
-                     rect(x2, y + 82, column, 27), 14, ink);
     } else {
         canvas.label(L"Apply a photo to use depth and camera motion.", rect(x2, y + 8, column, 50), 14, dim);
     }

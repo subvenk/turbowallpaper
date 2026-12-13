@@ -120,7 +120,7 @@ void check_if_changed(HWND checkbox, bool checked) {
 std::wstring playback_text(Playback playback) {
     switch (playback) {
     case Playback::stopped: return L"Stopped";
-    case Playback::loading: return L"Loading video";
+    case Playback::loading: return L"Loading wallpaper";
     case Playback::playing: return L"Playing";
     case Playback::paused: return L"Paused";
     case Playback::suspended: return L"Paused automatically";
@@ -238,7 +238,7 @@ struct Gui::Impl {
         import_files = child(L"BUTTON", L"&Import files", WS_TABSTOP, import_files_id);
         import_folder = child(L"BUTTON", L"Add &folder", WS_TABSTOP, import_folder_id);
         search = child(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, search_id);
-        SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search videos"));
+        SendMessageW(search, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Search wallpapers"));
         SendMessageW(search, EM_SETLIMITTEXT, 256, 0);
         sort = child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS,
                      sort_id);
@@ -277,6 +277,7 @@ struct Gui::Impl {
         palette_refresh = child(L"BUTTON", L"Refresh &palette", WS_TABSTOP, palette_id);
         initialize_visual();
         initialize_prism();
+        initialize_sliders();
         error_label = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
         DragAcceptFiles(window, TRUE);
         update_theme();
@@ -354,6 +355,7 @@ struct Gui::Impl {
 
 #include "gui_visual.inc"
 #include "gui_prism.inc"
+#include "gui_sliders.inc"
 
     void position_cards() {
         const bool grid = in_library();
@@ -379,6 +381,7 @@ struct Gui::Impl {
     }
     void layout() {
         if (!error_label) return;
+        if (editing) finish_number(false, false);
         RECT bounds{};
         GetClientRect(window, &bounds);
         width = MulDiv(bounds.right, USER_DEFAULT_SCREEN_DPI, dpi);
@@ -453,7 +456,7 @@ struct Gui::Impl {
             if (!canvas.photo(current.thumbnail, scene, 14)) {
                 canvas.outline(scene, line, 14);
                 canvas.glyph(L"\uE714", rect(x, 66 + image_height / 2 - 35, w, 34), 29, dim);
-                canvas.label(status.clip.empty() ? L"Drop a video to set your wallpaper" : L"Preview unavailable",
+                canvas.label(status.clip.empty() ? L"Drop a photo or video here" : L"Preview unavailable",
                              rect(x, 66 + image_height / 2 + 3, w, 26), 16, dim, false, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
             if (current.width && !high_contrast) {
@@ -468,7 +471,7 @@ struct Gui::Impl {
             canvas.label(showing_scenes ? L"Built-in wallpapers" : L"Recently used",
                          rect(x, image_height + 201, w, 30), 17, ink, true);
             if (items.empty())
-                canvas.label(L"Applied videos will appear here.", rect(x, image_height + 242, w, 36), 15, dim);
+                canvas.label(L"Your recent wallpapers will appear here.", rect(x, image_height + 242, w, 36), 15, dim);
         } else if (in_library()) {
             canvas.box(rect(x, 71, w - 182, 37), high_contrast ? bg : field, 8);
             canvas.outline(rect(x, 71, w - 182, 37), high_contrast ? ink : GetFocus() == search ? focus_color : border, 8);
@@ -476,10 +479,10 @@ struct Gui::Impl {
                 const float middle = (h - 225) / 2 + 120;
                 canvas.glyph(page == favorites_id ? L"\uEB51" : L"\uE8B7", rect(x, middle - 52, w, 38), 34, dim);
                 canvas.label(GetWindowTextLengthW(search) ? L"No matches. Try a different search."
-                    : page == favorites_id ? L"Favorite a video to save it here." : L"Import a folder or drop videos here.",
+                    : page == favorites_id ? L"Select the heart on a wallpaper to save it here." : L"Import a folder or drop photos and videos here.",
                     rect(x, middle, w, 36), 16, dim, false, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
-            auto count = total ? std::format(L"{}\u2013{} of {}", offset + 1, offset + items.size(), total) : L"0 videos";
+            auto count = total ? std::format(L"{}\u2013{} of {}", offset + 1, offset + items.size(), total) : L"0 wallpapers";
             if (total && w >= 575) count += L"     \u00B7     Double-click to apply, right-click for options";
             canvas.label(count, rect(x, h - 99, w - 184, 33), 13, dim);
         } else if (page == prism_id) {
@@ -488,18 +491,18 @@ struct Gui::Impl {
             paint_visual(ink, dim);
         } else if (page == displays_id) {
             canvas.box(rect(x, 66, w, 216), card, 13);
-            canvas.label(selected_fit() == Fit::fill ? L"Fill crops the video to cover your display."
+            canvas.label(selected_fit() == Fit::fill ? L"Fill covers your display and crops the edges if needed."
                                                     : L"Fit keeps the entire frame visible.",
                          rect(x + 24, 170, w - 48, 32), 15, dim);
-            canvas.label(L"Selection also applies to the next video you choose.", rect(x, 300, w, 30), 14, dim);
+            canvas.label(L"These settings also apply to your next wallpaper.", rect(x, 300, w, 30), 14, dim);
         } else if (page == settings_id) {
             canvas.box(rect(x, 66, w, 166), card, 13);
             canvas.box(rect(x + 20, 149, w - 40, 1), line);
             canvas.box(rect(x, 248, w, 109), card, 13);
-            canvas.label(L"Resample colors from the selected video.", rect(x + 20, 260, w - 40, 28), 15, dim);
+            canvas.label(L"Pick matching colors from the current wallpaper again.", rect(x + 20, 260, w - 40, 28), 15, dim);
         }
 
-        if (importing) canvas.label(processed ? std::format(L"Processed {}", processed) : L"Reading videos\u2026", rect(17, h - 122, side - 32, 28),
+        if (importing) canvas.label(processed ? std::format(L"Processed {}", processed) : L"Reading files\u2026", rect(17, h - 122, side - 32, 28),
                                     13, dim, true, DWRITE_TEXT_ALIGNMENT_CENTER);
         canvas.box(rect(0, h - 36, full, 1), line);
         const COLORREF lamp = high_contrast ? ink : status.playback == Playback::playing ? RGB(91, 218, 169)
@@ -524,7 +527,7 @@ struct Gui::Impl {
         const bool in_panel = control == display_label || control == fit_label;
         COLORREF ink = text_color;
         if (control == reason) ink = secondary_text;
-        if (control == error_label) ink = error_color;
+        if (control == error_label) ink = showing_hint ? secondary_text : error_color;
         SetBkColor(dc, in_panel ? panel : background);
         SetTextColor(dc, ink);
         return reinterpret_cast<LRESULT>(in_panel ? panel_brush : background_brush);
@@ -861,11 +864,9 @@ struct Gui::Impl {
 
     void update_state() {
         set_text(reason, status.reason.empty() ? metadata(current) : status.reason);
-        set_text(clip, status.clip.empty() ? L"No video selected" : status.clip.filename().native());
+        set_text(clip, status.clip.empty() ? L"No wallpaper selected" : status.clip.filename().native());
         set_text(toggle, will_pause() ? L"&Pause" : L"&Resume");
-        set_text(error_label, !action_error.empty() ? action_error : !status.last_error.empty() ? status.last_error :
-                              page == prism_id && !prism_error.empty() ? prism_error :
-                              !visual_error.empty() ? visual_error : library_error);
+        update_hint();
         EnableWindow(scope, current.id != 0 && !loading());
         update_prism();
         set_text(favorite, current.favorite ? L"Un&favorite" : L"&Favorite");
@@ -938,16 +939,16 @@ struct Gui::Impl {
               "Set file picker options");
         const HRESULT result = dialog->Show(window);
         if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return;
-        check(result, "Choose a wallpaper video");
+        check(result, "Choose a wallpaper");
         ComPtr<IShellItemArray> selection;
-        check(dialog->GetResults(&selection), "Get the selected videos");
+        check(dialog->GetResults(&selection), "Get the selected files");
         DWORD count{};
-        check(selection->GetCount(&count), "Read the number of selected videos");
+        check(selection->GetCount(&count), "Read the number of selected files");
         for (DWORD i = 0; i < count; ++i) {
             ComPtr<IShellItem> file;
-            check(selection->GetItemAt(i, &file), "Get the selected video");
+            check(selection->GetItemAt(i, &file), "Get the selected file");
             wchar_t* selected = nullptr;
-            check(file->GetDisplayName(SIGDN_FILESYSPATH, &selected), "Read the video path");
+            check(file->GetDisplayName(SIGDN_FILESYSPATH, &selected), "Read the file path");
             const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> path(selected, CoTaskMemFree);
             if (folder || multiple) import_path(path.get());
             else if (id) {
@@ -1007,10 +1008,10 @@ struct Gui::Impl {
         case mark: request.command = Command::library_favorite; request.enabled = !entry.favorite; break;
         case reveal: {
             PIDLIST_ABSOLUTE pidl{};
-            check(SHParseDisplayName(entry.clip.c_str(), nullptr, &pidl, 0, nullptr), "Find this video in Explorer");
+            check(SHParseDisplayName(entry.clip.c_str(), nullptr, &pidl, 0, nullptr), "Find this file in Explorer");
             const HRESULT hr = SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
             CoTaskMemFree(pidl);
-            check(hr, "Reveal this video in Explorer");
+            check(hr, "Reveal this file in Explorer");
             return;
         }
         case locate: choose_clip(choose_id, entry.id); return;
@@ -1183,7 +1184,7 @@ struct Gui::Impl {
             break;
         case WM_SHOWWINDOW:
             if (!wparam && mirror) mirror({});
-            if (!wparam) canvas.release();
+            if (!wparam) { canvas.release(); slider_canvas.release(); }
             break;
         case WM_SIZE:
             if (wparam != SIZE_MINIMIZED) layout();
@@ -1195,6 +1196,7 @@ struct Gui::Impl {
         case WM_THEMECHANGED: update_theme(); break;
         case WM_DPICHANGED: {
             dpi = HIWORD(wparam);
+            if (help_window) SendMessageW(help_window, TTM_SETMAXTIPWIDTH, 0, px(330));
             if (clip) change_fonts();
             const auto& area = *reinterpret_cast<RECT*>(lparam);
             SetWindowPos(window, nullptr, area.left, area.top, area.right - area.left, area.bottom - area.top,
@@ -1276,11 +1278,6 @@ struct Gui::Impl {
         case WM_NOTIFY: {
             const auto& notice = *reinterpret_cast<NMHDR*>(lparam);
             if (high_contrast || notice.code != NM_CUSTOMDRAW) break;
-            if (notice.idFrom >= slider_id && notice.idFrom < slider_id + sliders.size())
-                return paint_slider(*reinterpret_cast<NMCUSTOMDRAW*>(lparam));
-            if (notice.idFrom == prism_strength_id || notice.idFrom == prism_brightness_id ||
-                (notice.idFrom >= prism_detail_id && notice.idFrom < prism_detail_id + prism_details.size()))
-                return paint_slider(*reinterpret_cast<NMCUSTOMDRAW*>(lparam));
             wchar_t cls[32]{};
             GetClassNameW(notice.hwndFrom, cls, ARRAYSIZE(cls));
             if (_wcsicmp(cls, L"Button") != 0) break;
