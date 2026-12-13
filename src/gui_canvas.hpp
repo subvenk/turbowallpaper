@@ -125,15 +125,20 @@ public:
         label(value, b, size, c, false, DWRITE_TEXT_ALIGNMENT_CENTER, true);
     }
 
-    bool photo(const std::filesystem::path& file, Box b, float radius) {
+    bool photo(const std::filesystem::path& file, Box b, float radius, bool contain = false) {
         auto bitmap = load(file);
         if (!bitmap || b.right <= b.left || b.bottom <= b.top) return false;
         const auto source = bitmap->GetSize();
+        if (contain) {
+            const float fit = std::min((b.right - b.left) / source.width, (b.bottom - b.top) / source.height);
+            const float w = source.width * fit, h = source.height * fit;
+            b = rect((b.left + b.right - w) / 2, (b.top + b.bottom - h) / 2, w, h);
+        }
         const float scale = std::max((b.right - b.left) / source.width, (b.bottom - b.top) / source.height);
         const float x = (source.width - (b.right - b.left) / scale) / 2;
-        // Keep the upper third in view when a widescreen image fills a shallow banner.
+        // Match desktop Fill by cropping equally on both sides.
         const float cropped = source.height - (b.bottom - b.top) / scale;
-        const float y = cropped * .28f;
+        const float y = cropped * .5f;
         ComPtr<ID2D1RoundedRectangleGeometry> clip;
         ComPtr<ID2D1Layer> layer;
         if (FAILED(factory_->CreateRoundedRectangleGeometry({b, radius, radius}, &clip)) ||

@@ -334,6 +334,10 @@ void initialize_sliders() {
     };
     static_assert(std::size(audio_tips) == std::tuple_size_v<decltype(sliders)>);
     for (size_t i=0; i<sliders.size(); ++i) slider(sliders[i].control,audio_tips[i]);
+    add_help(choose,L"Apply a photo or video now. To import several at once, open Library.");
+    add_help(edit_effects,L"Adjust lighting, color, particles and motion for your wallpaper.");
+    add_help(scenes,L"Browse wallpapers included with TurboWallpaper.");
+    add_help(apply,L"Use this display and fit for this wallpaper and the next one you choose.");
     add_help(prism_power,L"Turn all wallpaper effects on or off without losing your settings.");
     add_help(prism_bloom,L"Give bright objects a soft glow. Adjust it in Lighting.");
     add_help(prism_lut,L"Load a .cube color preset to change the colors of your wallpaper.");
