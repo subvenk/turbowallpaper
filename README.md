@@ -72,6 +72,10 @@ the capture stream.
 
 ## Prism effects
 
+Hover over a slider for help. Click its number or press **F2** to type an
+exact value, then press **Enter** to apply or **Esc** to cancel. Hold
+**Shift** while dragging for finer movement. The arrow keys move one step.
+
 In the v0.4.0 release candidate, open **Effects** to adjust color, bloom,
 weather and motion. **Hold to compare** shows the original. Use **Save for
 wallpaper** to keep a combination for one library entry.

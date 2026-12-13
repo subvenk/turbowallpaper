@@ -111,7 +111,7 @@ void layout_visual() {
     for (const auto& slider : sliders) {
         const bool valid = slider.member == &VisualSettings::spacing ? visual.style == L"spectrum"
                          : slider.member == &VisualSettings::thickness ? visual.style == L"waveform" : true;
-        place(slider.control, slider.column ? x2 : left, y + 63 + 47 * slider.row, w, 24,
+        place(slider.control, slider.column ? x2 : left, y + 44 + 47 * slider.row, w, 44,
               visible && tab == slider.tab && valid);
     }
     place(reset, left + body - 297, y + 192, 126, 34, visible);
@@ -153,7 +153,7 @@ void sync_visual(const Response& response, bool force = false) {
         if (SendMessageW(slider.control, TBM_GETPOS, 0, 0) != value)
             SendMessageW(slider.control, TBM_SETPOS, TRUE, value);
     }
-    if (page == visual_id) {
+    if (page == visual_id && !dragging) {
         layout_visual();
         InvalidateRect(window, nullptr, FALSE);
         InvalidateRect(preview, nullptr, FALSE);
@@ -187,6 +187,7 @@ void visual_action(UINT id, UINT notification) {
     if (id >= look_id && id <= bass_id) {
         tab = id;
         layout_visual();
+        update_hint();
         InvalidateRect(window, nullptr, FALSE);
         for (auto control : tabs) InvalidateRect(control, nullptr, FALSE);
         return;
@@ -244,15 +245,6 @@ void paint_visual(COLORREF ink, COLORREF dim) {
     } else if (tab == bass_id) {
         canvas.label(L"Adds a soft glow on low beats.", rect(x2, y + 47, w, 36), 14, dim);
     }
-    for (const auto& slider : sliders) {
-        if (slider.tab != tab || !(GetWindowLongW(slider.control, GWL_STYLE) & WS_VISIBLE)) continue;
-        const float sx = slider.column ? x2 : x;
-        const float sy = y + 44 + 47.f * slider.row;
-        canvas.label(slider.label, rect(sx, sy, w - 60, 20), 13, ink);
-        const auto suffix = slider.member == &VisualSettings::thickness ? L" px" : L"%";
-        canvas.label(std::to_wstring(visual.*slider.member) + suffix, rect(sx + w - 60, sy, 60, 20), 13,
-                     dim, false, DWRITE_TEXT_ALIGNMENT_TRAILING);
-    }
     canvas.label(overridden ? L"Editing this wallpaper" : L"Editing global settings",
                  rect(x, y + 192, static_cast<float>(body - 305), 34), 14, dim);
 }
@@ -294,27 +286,4 @@ void preview_frame(const AudioFrame& frame, float alpha, const Palette& palette)
     } catch (...) {
         fade = 0;
     }
-}
-
-LRESULT paint_slider(const NMCUSTOMDRAW& item) {
-    if (item.dwDrawStage == CDDS_PREPAINT) {
-        FillRect(item.hdc, &item.rc, background_brush);
-        if (GetFocus() == item.hdr.hwndFrom) focus_outline(item.hdc, item.rc, px(1));
-        return CDRF_NOTIFYITEMDRAW;
-    }
-    if (item.dwDrawStage != CDDS_ITEMPREPAINT) return CDRF_DODEFAULT;
-    if (item.dwItemSpec == TBCD_CHANNEL) {
-        RECT thumb{};
-        SendMessageW(item.hdr.hwndFrom, TBM_GETTHUMBRECT, 0, reinterpret_cast<LPARAM>(&thumb));
-        const auto middle = (thumb.bottom + thumb.top) / 2;
-        const auto end = (thumb.left + thumb.right) / 2;
-        rounded_box(item.hdc, {item.rc.left, middle - px(2), item.rc.right, middle + px(2)}, border, border, px(4));
-        rounded_box(item.hdc, {item.rc.left, middle - px(2), end, middle + px(2)}, blue, blue, px(4));
-    } else if (item.dwItemSpec == TBCD_THUMB) {
-        auto middle = (item.rc.bottom + item.rc.top) / 2;
-        auto center = (item.rc.left + item.rc.right) / 2;
-        rounded_box(item.hdc, {center - px(7), middle - px(7), center + px(7), middle + px(7)},
-                    text_color, blue, px(14));
-    }
-    return CDRF_SKIPDEFAULT;
 }

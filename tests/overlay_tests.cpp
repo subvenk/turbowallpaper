@@ -1,5 +1,6 @@
 #include "overlay.hpp"
 #include "native.hpp"
+#include "parallax.hpp"
 
 #include <d3d11.h>
 #include <dcomp.h>
@@ -15,6 +16,36 @@ namespace {
 using namespace turbo;
 using Microsoft::WRL::ComPtr;
 constexpr Palette colors{0, 0x448aff, 0x83f2ff, 0xfffced, 0};
+
+void check_motion(const Photo& map) {
+    const auto samples = parallax_samples(map);
+    float worst{};
+    for (size_t i = 0; i < samples.size(); ++i) {
+        if (samples[i].focus != map.pixels[4*i] * 257)
+            throw std::runtime_error("Focus depth was modified.");
+        const int value = samples[i].motion;
+        const int dx = i % map.width ? std::abs(value - samples[i-1].motion) : 0;
+        const int dy = i >= map.width ? std::abs(value - samples[i-map.width].motion) : 0;
+        worst = std::max(worst, .8f * (.015f * map.width * dx + .008f * map.height * dy) / 65535.f);
+    }
+    // A slope of one can reverse adjacent samples at a camera extreme.
+    if (worst > .55f) throw std::runtime_error("Parallax can fold at a depth boundary.");
+    std::cout << "Motion slope bound at 20%: " << worst * .2f << ", 100%: " << worst << '\n';
+}
+
+void test_parallax() {
+    Photo map;
+    map.width = 1024;
+    map.height = 576;
+    map.pixels.resize(4 * map.width * map.height);
+    for (unsigned y = 0; y < map.height; ++y)
+        for (unsigned x = 0; x < map.width; ++x)
+            map.pixels[(y * map.width + x) * 4] = x > 300 + y / 2 || x == 100 ? 255 : 0;
+    check_motion(map);
+    const auto samples = parallax_samples(map);
+    if (samples.front().motion != 0 || samples.back().motion != 65535)
+        throw std::runtime_error("Parallax lost foreground/background separation.");
+}
 
 void render() {
     ComPtr<IWICImagingFactory> factory;
@@ -86,10 +117,15 @@ void composition() {
 
 } // namespace
 
-int main(int argc, char**) {
+int wmain(int argc, wchar_t** argv) {
     try {
         turbo::check(CoInitializeEx(nullptr, COINIT_MULTITHREADED), "Initialize COM");
         struct Cleanup { ~Cleanup() { CoUninitialize(); } } cleanup;
+        test_parallax();
+        if (argc == 3 && std::wstring_view(argv[1]) == L"--depth") {
+            check_motion(decode_photo(argv[2], 1024));
+            return 0;
+        }
         render();
         if (argc > 1) composition();
         return 0;
