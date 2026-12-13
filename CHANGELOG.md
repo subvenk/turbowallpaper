@@ -1,5 +1,21 @@
 # TurboWallpaper releases
 
+## 0.4.0-rc.1 · Prism
+
+- Apply a JPEG, PNG, BMP or TIFF photo as your wallpaper. Still photos render once until something changes.
+- Open **Effects** for color grading, bloom, fog, particles, presets and per-wallpaper settings. Video grading can fall back to native playback if it cannot keep up.
+- Try six built-in 1440p scenes with depth maps. Start with **Library → Built-in → Ronin** and try **Cinematic drift** under **Effects → 3D Depth**.
+- Import a grayscale depth map or install the optional local AI engine. The engine downloads about 155 MiB once. Photos stay local. Parallax simulates depth and cannot reveal scenery hidden behind foreground objects.
+- Manage the engine and generated maps independently from the GUI or PowerShell. Run `turbowallpaper depth usage --json` to check disk usage.
+
+### Windows checks and remaining validation
+
+On one Windows 11 PC, two 10-second 4K60 samples each reported 600 frames with zero drops. Native playback averaged 0.49% CPU and 0.22% GPU 3D. Grading with bloom averaged 0.62% CPU and 3.44% GPU 3D. Results vary with hardware and load.
+
+A 60-minute hidden photo rendering test presented 76,995 frames. Private memory ranged from 97.74 to 98.50 MiB after warm-up. This test exercised the renderer separately from the desktop scheduler.
+
+Still to verify before stable release: HDR on and off, Explorer restart, monitor disconnect and reconnect, simultaneous browser video playback, and live audio output changes with reactive effects.
+
 ## 0.3.0 · Resonance
 
 - Turn on **Music visualizer** to see Spectrum or Waveform react to the

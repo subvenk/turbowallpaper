@@ -6,6 +6,8 @@ that matches the colors of your wallpaper. Use the native app or PowerShell.
 
 **[Download the Windows 11 x64 installer](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
 
+**[Try Prism v0.4.0-rc.1](https://github.com/subvenk/turbowallpaper/releases/tag/v0.4.0-rc.1)** for photo wallpapers, GPU effects and optional AI depth. The downloads above are for the stable release.
+
 ![Skyline dashboard with a wallpaper preview and recent clips](assets/skyline.png)
 
 While Home is in front, the preview shares the desktop video surface.
@@ -67,9 +69,11 @@ the capture stream.
 
 ## Prism effects
 
-In development for v0.4.0. Open **Effects** to adjust color, bloom, weather,
-and motion. **Compare** shows the original while held. Use **Save for
+In the v0.4.0 release candidate, open **Effects** to adjust color, bloom,
+weather and motion. **Hold to compare** shows the original. Use **Save for
 wallpaper** to keep a combination for one library entry.
+
+![Prism effects controls with a lake at sunset](assets/prism.png)
 
 Use **Choose media** to select an MP4 or a JPEG, PNG, BMP, or TIFF photo.
 Open **Effects → 3D Depth → Install AI depth** for an optional 155 MiB
