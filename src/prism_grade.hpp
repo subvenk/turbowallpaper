@@ -25,6 +25,7 @@ struct GradeSettings {
 // The media controller can keep using the native presentation path when
 // the current settings do not modify any pixels.
 [[nodiscard]] bool grade_active(const GradeSettings& settings, bool has_lut = false) noexcept;
+void validate_lut(const std::filesystem::path&);
 
 class PrismGrade {
 public:

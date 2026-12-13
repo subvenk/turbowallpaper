@@ -26,8 +26,9 @@ virtual environment. The DirectML package can also run inference on the CPU.
 [ONNX Runtime installation](https://onnxruntime.ai/docs/install/)
 
 Download the full-precision `onnx/model.onnx` export and save it as
-`depth-anything-v2-small.onnx` inside `$engine`. Use a single-file export
-with one RGB NCHW float input and one relative-depth output. The Small model
+`depth-anything-v2-small.onnx` inside `$engine`. Download the companion
+`onnx/model.onnx_data` into the same folder with its original filename.
+The model uses one RGB NCHW float input and one relative-depth output. The Small model
 uses Apache 2.0. The upstream Base, Large and Giant weights have
 noncommercial terms. [Small ONNX export](https://huggingface.co/onnx-community/depth-anything-v2-small-ONNX/blob/main/onnx/model.onnx) · [Upstream license information](https://github.com/DepthAnything/Depth-Anything-V2#license)
 
@@ -38,7 +39,8 @@ these three paths.
 | --- | --- |
 | `.venv\Scripts\python.exe` | Worker interpreter and installed dependencies |
 | `Prism-Depth.py` | Worker entry point |
-| `depth-anything-v2-small.onnx` | Local model |
+| `depth-anything-v2-small.onnx` | Local model graph |
+| `model.onnx_data` | Companion model weights for the documented export |
 
 Select a still image and choose **Generate depth** in TurboWallpaper. The
 worker reads the photo and model locally and writes a 16-bit grayscale PNG

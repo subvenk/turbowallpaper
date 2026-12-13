@@ -301,6 +301,10 @@ void PrismGrade::load_lut(const std::filesystem::path& path) {
     impl_->lut = std::move(view);
 }
 
+void validate_lut(const std::filesystem::path& path) {
+    (void)parse_lut(path);
+}
+
 void PrismGrade::clear_lut() noexcept { impl_->lut.Reset(); }
 bool PrismGrade::has_lut() const noexcept { return static_cast<bool>(impl_->lut); }
 

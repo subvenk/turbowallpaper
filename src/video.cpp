@@ -146,6 +146,7 @@ struct Video::Impl {
     std::unique_ptr<PrismSurface> prism;
     std::future<Photo> photo_open;
     std::filesystem::path pending_depth;
+    std::wstring prism_error;
     unsigned image_width{}, image_height{};
     uint64_t presented{};
     bool frame_server{};
@@ -221,7 +222,10 @@ bool Video::prepare() {
         video.image_height = photo.source_height;
         if (!video.pending_depth.empty()) {
             try { depth_map(video.pending_depth); }
-            catch (...) { video.prism->discard_depth(); }
+            catch (const std::exception& e) {
+                video.prism->discard_depth();
+                video.prism_error = wide(e.what());
+            }
             video.pending_depth.clear();
         }
     }
@@ -417,6 +421,7 @@ double Video::position() const {
 
 bool Video::is_photo() const noexcept { return !impl_->engine; }
 bool Video::processed() const noexcept { return impl_->frame_server; }
+std::wstring_view Video::prism_error() const noexcept { return impl_->prism_error; }
 
 void Video::grade(const GradeSettings& settings, const std::filesystem::path& lut) {
     if (impl_->prism) impl_->prism->grade(settings, lut);
@@ -429,7 +434,7 @@ void Video::seek(double seconds) {
 
 bool Video::particles(const ParticleSettings& settings, double elapsed, float bass, float fog) {
     auto& v = *impl_;
-    if (!v.visible || !v.playing) return false;
+    if (!v.surface || !v.playing) return false;
     if (!v.particles)
         v.particles = std::make_unique<ParticleLayer>(v.graphics.Get(), v.compositor.Get(), v.visual.Get());
     const auto presented = v.particles->present(v.display.bounds.right-v.display.bounds.left,
@@ -452,6 +457,7 @@ void Video::depth_map(const std::filesystem::path& path) {
     }
     if (path.empty()) {
         impl_->prism->discard_depth();
+        impl_->prism_error.clear();
         return;
     }
     const auto map = decode_photo(path, 1024);
@@ -464,6 +470,7 @@ void Video::depth_map(const std::filesystem::path& path) {
     if (ratio < 0.995 || ratio > 1.005)
         throw std::runtime_error("The depth map must match the photo's aspect ratio.");
     impl_->prism->depth(map);
+    impl_->prism_error.clear();
 }
 
 bool Video::render(float x, float y, float strength, bool invert, float zoom, float focus) {
@@ -497,7 +504,8 @@ bool Video::render(float x, float y, float strength, bool invert, float zoom, fl
         const MFVideoNormalizedRect source{crop.left, crop.top, crop.right, crop.bottom};
         check(v.engine->TransferVideoFrame(v.prism->frame_target(), &source, &dest, &black), "Transfer a GPU video frame");
     }
-    const bool presented = v.prism->draw(v.frame_server ? Fit::fill : v.fit, x, y, strength, invert, zoom, focus);
+    const bool presented = v.frame_server ? v.prism->draw_video_frame() :
+        v.prism->draw(v.fit, x, y, strength, invert, zoom, focus);
     if (presented) ++v.presented;
     return presented;
 }

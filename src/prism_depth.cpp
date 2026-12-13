@@ -10,7 +10,9 @@ namespace {
 std::wstring fingerprint(const fs::path& photo, const fs::path& model) {
     std::wostringstream identity;
     identity << "prism-depth-1";
-    for (const auto& file : {photo, model}) {
+    const auto weights = model.parent_path() / L"model.onnx_data";
+    for (const auto& file : {photo, model, weights}) {
+        if (!fs::is_regular_file(file)) continue;
         identity << file.lexically_normal().native() << L'\0' << fs::file_size(file) << L'\0'
                  << fs::last_write_time(file).time_since_epoch().count() << L'\0';
     }

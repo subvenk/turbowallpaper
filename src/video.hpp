@@ -53,6 +53,7 @@ public:
                 float zoom = 0, float focus = 0);
     bool is_photo() const noexcept;
     bool processed() const noexcept;
+    std::wstring_view prism_error() const noexcept;
     void grade(const GradeSettings&, const std::filesystem::path&);
     bool particles(const ParticleSettings&, double elapsed, float bass, float fog = 0);
     void clear_particles() noexcept;

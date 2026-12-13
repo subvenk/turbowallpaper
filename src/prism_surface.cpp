@@ -185,7 +185,24 @@ bool PrismSurface::draw(Fit fit, float x, float y, float strength, bool invert, 
     context_->PSSetShaderResources(0, 2, empty);
     context_->OMSetRenderTargets(0, nullptr, nullptr);
     if (grade_) grade_->render(scratch_input_.Get(), output_.Get(), width_, height_, grade_settings_);
-    const auto result = chain_->Present(1, DXGI_PRESENT_DO_NOT_WAIT);
+    return present();
+}
+
+bool PrismSurface::draw_video_frame() {
+    // Frame transfer already applied the chosen fit. Grade it directly.
+    if (grade_) {
+        grade_->render(photo_.Get(), output_.Get(), width_, height_, grade_settings_);
+    } else {
+        ComPtr<ID3D11Resource> input, output;
+        photo_->GetResource(&input);
+        output_->GetResource(&output);
+        context_->CopyResource(output.Get(), input.Get());
+    }
+    return present();
+}
+
+bool PrismSurface::present() {
+    const auto result = chain_->Present(0, DXGI_PRESENT_DO_NOT_WAIT);
     if (result == DXGI_ERROR_WAS_STILL_DRAWING) return false;
     check(result, "Present wallpaper");
     return true;

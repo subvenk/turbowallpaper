@@ -27,7 +27,6 @@ namespace {
 
 constexpr UINT command_message = WM_APP + 1;
 constexpr UINT_PTR playback_timer = 1;
-constexpr UINT_PTR prism_timer = 8;
 constexpr UINT_PTR exit_timer = 2;
 constexpr ULONGLONG load_timeout = 8000;
 
@@ -129,13 +128,20 @@ public:
         if (show) gui_->show();
         MSG message{};
         for (;;) {
-            if (const auto event = effects_.wake(); event && video_) {
-                const auto signal = MsgWaitForMultipleObjectsEx(1, &event, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-                if (signal == WAIT_OBJECT_0) {
-                    if (effects_.render(*video_) && gui_)
-                        gui_->preview(effects_.frame(), effects_.alpha(), effects_.colors());
-                }
+            HANDLE events[2]{};
+            const auto audio = video_ ? effects_.wake() : nullptr;
+            DWORD count{};
+            if (audio) events[count++] = audio;
+            if (prism_timer_) events[count++] = prism_timer_->get();
+            if (count) {
+                const auto signal = MsgWaitForMultipleObjectsEx(count, events, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
                 if (signal == WAIT_FAILED) return 1;
+                if (signal < WAIT_OBJECT_0 + count) {
+                    if (events[signal - WAIT_OBJECT_0] == audio) {
+                        if (effects_.render(*video_) && gui_)
+                            gui_->preview(effects_.frame(), effects_.alpha(), effects_.colors());
+                    } else render_prism();
+                }
                 if (!PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) continue;
                 if (message.message == WM_QUIT) break;
             } else {
@@ -200,7 +206,8 @@ private:
         effects_.status(result);
         result.prism_state = serialize_prism(prism_);
         result.prism_overridden = prism_override_;
-        result.prism_error = prism_error_;
+        result.prism_error = !prism_error_.empty() ? prism_error_ :
+                             video_ ? std::wstring(video_->prism_error()) : L"";
         result.prism_path = !video_ ? L"idle" : video_->is_photo() ? L"photo" :
                             video_->processed() ? L"processed-video" : L"native-video";
         result.prism_frames = prism_frames_;
@@ -286,6 +293,7 @@ private:
     void begin(Settings settings, const Display& display, Completion done, bool restore,
                bool native_only = false, bool path_switch = false) {
         const auto clip = local_clip(settings.clip);
+        if (!native_only) prism_error_.clear();
         if (depth_job_.running() && depth_job_.source() != clip) depth_job_.cancel();
         PrismSettings options;
         try { options = path_switch ? effective_prism() : load_prism(clip); }
@@ -310,20 +318,32 @@ private:
         const bool motion = s.enabled && ((s.depth && s.camera_mode != L"still" && video_ && video_->is_photo()) ||
                             ((s.particles && s.limit && s.density && s.opacity) || s.fog || (s.reactive && s.bloom)));
         const unsigned interval = playing && video_ && !prism_failed_ && (motion || video_->processed())
-            ? 1000u / (video_->processed() ? 60u : s.fps) : 0;
+            ? (video_->processed() ? 8u : (1000u + s.fps / 2) / s.fps) : 0;
         if (interval == prism_interval_) return;
-        KillTimer(window_, prism_timer);
+        prism_timer_.reset();
+        prism_interval_ = 0;
+        prism_last_ = std::chrono::steady_clock::now();
+        prism_overlay_at_ = prism_last_;
+        if (!interval) return;
+        auto timer = std::make_unique<Handle>(CreateWaitableTimerExW(nullptr, nullptr,
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS));
+        LARGE_INTEGER soon{};
+        soon.QuadPart = -10000;
+        if (!*timer || !SetWaitableTimer(timer->get(), &soon, static_cast<LONG>(interval), nullptr, nullptr, FALSE)) {
+            prism_error_ = L"Could not schedule GPU wallpaper frames.";
+            prism_failed_ = true;
+            return;
+        }
+        prism_timer_ = std::move(timer);
         prism_interval_ = interval;
-        prism_last_ = GetTickCount64();
-        if (interval) SetTimer(window_, prism_timer, interval, nullptr);
     }
 
     void render_prism() {
         const auto s = effective_prism();
         if (!video_ || intent_ != Intent::playing || prism_failed_ ||
             !suspension(conditions(find_display(settings_.display_id))).empty()) return;
-        const auto now = GetTickCount64();
-        prism_time_ += std::min<ULONGLONG>(now - prism_last_, 100) / 1000.;
+        const auto now = std::chrono::steady_clock::now();
+        prism_time_ += std::min(std::chrono::duration<double>(now - prism_last_).count(), .1);
         prism_last_ = now;
         try {
             const auto frame = s.reactive || s.camera_mode == L"music" ? effects_.audio_frame() : AudioFrame{};
@@ -374,7 +394,10 @@ private:
                 presented = video_->render(x, y, s.strength / 100.f, s.invert, zoom, s.depth_of_field / 100.f);
                 if (presented) { prism_draw_x_ = x; prism_draw_y_ = y; }
             }
-            if (s.enabled && ((s.particles && s.density && s.opacity && s.limit) || s.fog)) {
+            const bool overlay_due = now >= prism_overlay_at_;
+            if (overlay_due && s.enabled && ((s.particles && s.density && s.opacity && s.limit) || s.fog)) {
+                const auto frame_duration = std::chrono::nanoseconds(1000000000 / s.fps);
+                prism_overlay_at_ = std::max(prism_overlay_at_ + frame_duration, now + frame_duration/2);
                 auto particles = particle_settings(s, effects_.colors()[1]);
                 if (!s.particles) particles.density = 0;
                 if (s.reactive && !frame.silent) {
@@ -396,6 +419,39 @@ private:
                     begin(settings_, *display, {}, true, true, true);
             }
             sync_prism_timer(false, s);
+        }
+    }
+
+    void check_prism_throughput(const Display& display) {
+        if (!video_->processed()) {
+            prism_measure_at_ = 0;
+            prism_drop_windows_ = 0;
+            return;
+        }
+        const auto now = GetTickCount64();
+        if (now < prism_measure_at_) return;
+        const auto count = video_->frames();
+        if (prism_measure_at_ && count.rendered && count.dropped &&
+            *count.rendered >= prism_last_presented_ && *count.dropped >= prism_last_dropped_) {
+            const auto presented = *count.rendered - prism_last_presented_;
+            const auto dropped = *count.dropped - prism_last_dropped_;
+            if (presented + dropped > 20 && dropped * 100 > (presented + dropped) * 8)
+                ++prism_drop_windows_;
+            else prism_drop_windows_ = 0;
+        } else prism_drop_windows_ = 0;
+        prism_measure_at_ = now + (prism_measure_at_ ? 1000 : 2500);
+        prism_last_presented_ = count.rendered.value_or(0);
+        prism_last_dropped_ = count.dropped.value_or(0);
+        if (prism_drop_windows_ >= 3 && !pending_) {
+            try {
+                begin(settings_, display, {}, true, true, true);
+                prism_error_ = L"Using native video playback because grading could not keep up.";
+            } catch (const std::exception& error) {
+                // Keep presenting the current stream if the replacement cannot open.
+                prism_error_ = L"Native playback unavailable. " + wide(error.what());
+            }
+            prism_measure_at_ = 0;
+            prism_drop_windows_ = 0;
         }
     }
 
@@ -495,9 +551,16 @@ private:
             updated.depth_map = prism_.depth_map;
         } else {
             set_prism(updated, option, request.value);
+            if (option == L"effects.lut" && !updated.lut.empty()) {
+                if (GetDriveTypeW(updated.lut.root_path().c_str()) == DRIVE_REMOTE)
+                    throw std::runtime_error("Choose a LUT on a local drive.");
+                validate_lut(updated.lut);
+            }
             if (option == L"depth.import") {
                 if (!is_photo(settings_.clip)) throw std::runtime_error("Select a photo before importing depth.");
                 if (!item.id || !video_ || pending_) throw std::runtime_error("Open the photo before importing depth.");
+                if (!updated.depth_map.empty() && GetDriveTypeW(updated.depth_map.root_path().c_str()) == DRIVE_REMOTE)
+                    throw std::runtime_error("Choose a depth map on a local drive.");
                 scope = true;
             }
         }
@@ -731,6 +794,8 @@ private:
                     }
                     if (pending_->path_switch && !pending_->video->processed()) prism_failed_ = false;
                     video_ = std::move(pending_->video);
+                    prism_measure_at_ = 0;
+                    prism_drop_windows_ = 0;
                     if (library_ && !pending_->restore) library_->applied(settings_.clip);
                     pending_.reset();
                     intent_ = Intent::playing;
@@ -788,8 +853,19 @@ private:
         try {
             if (video_) {
                 video_->check_error();
-                if (can_play) video_->play();
-                else video_->pause();
+                if (can_play) {
+                    video_->play();
+                    check_prism_throughput(*display);
+                    if (!video_->is_photo() && !pending_ && !prism_compare_ && prism_error_.empty() &&
+                        video_->processed() != prism_video_processing(prism_)) {
+                        try { begin(settings_, *display, {}, true, false, true); }
+                        catch (const std::exception& error) { prism_error_ = wide(error.what()); }
+                    }
+                } else {
+                    video_->pause();
+                    prism_measure_at_ = 0;
+                    prism_drop_windows_ = 0;
+                }
             } else if (!pending_ && display && can_play && now >= retry_at_ && recovery_attempts_ < 3) {
                 ++recovery_attempts_;
                 begin(settings_, *display, {}, true);
@@ -827,7 +903,6 @@ private:
         case WM_TIMER:
             if (wparam == exit_timer) PostQuitMessage(0);
             else if (wparam == playback_timer) tick();
-            else if (wparam == prism_timer) render_prism();
             return 0;
         case WM_DISPLAYCHANGE:
         case WM_DEVICECHANGE:
@@ -895,8 +970,12 @@ private:
     std::wstring prism_error_, prism_message_;
     bool prism_override_{}, prism_compare_{}, prism_failed_{};
     unsigned prism_interval_{};
-    ULONGLONG prism_last_{};
+    std::unique_ptr<Handle> prism_timer_;
+    std::chrono::steady_clock::time_point prism_last_{}, prism_overlay_at_{};
     uint64_t prism_frames_{};
+    ULONGLONG prism_measure_at_{};
+    uint64_t prism_last_dropped_{}, prism_last_presented_{};
+    unsigned prism_drop_windows_{};
     double prism_time_{};
     float prism_x_{}, prism_y_{}, prism_bass_{}, prism_draw_x_{}, prism_draw_y_{};
     std::optional<Pending> pending_;

@@ -23,8 +23,10 @@ public:
     IDXGISwapChain1* surface() const { return chain_.Get(); }
     bool draw(Fit, float x = 0, float y = 0, float strength = 0, bool invert = false,
               float zoom = 0, float focus = 0);
+    bool draw_video_frame();
 
 private:
+    bool present();
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<IDXGISwapChain1> chain_;
