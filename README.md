@@ -1,4 +1,7 @@
-# ![TurboWallpaper](assets/readme-header.png)
+<p align="center">
+  <img src="assets/skyline-idle.svg" width="380" alt="Blue R34 Skyline idling with glowing taillights and exhaust vapor">
+</p>
+<h1 align="center">TurboWallpaper</h1>
 
 TurboWallpaper plays a muted local video behind your Windows desktop icons.
 Organize your clips, choose a display and add an optional music visualizer
