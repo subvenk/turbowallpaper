@@ -1,6 +1,7 @@
 #include "prism_surface.hpp"
 #include "native.hpp"
 #include "photo.hpp"
+#include "parallax.hpp"
 #include "video_layout.hpp"
 
 #include "prism_surface_vs.hpp"
@@ -22,16 +23,16 @@ ComPtr<ID3D11ShaderResourceView> upload(ID3D11Device* device, const Photo& photo
     desc.Width = photo.width;
     desc.Height = photo.height;
     desc.MipLevels = desc.ArraySize = 1;
-    desc.Format = depth ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.Format = depth ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_IMMUTABLE;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    std::vector<uint8_t> grayscale;
+    std::vector<ParallaxSample> samples;
+    D3D11_SUBRESOURCE_DATA data{photo.pixels.data(), photo.width * 4u, 0};
     if (depth) {
-        grayscale.resize(size_t(photo.width) * photo.height);
-        for (size_t i = 0; i < grayscale.size(); ++i) grayscale[i] = photo.pixels[i * 4];
+        samples = parallax_samples(photo);
+        data.pSysMem = samples.data();
     }
-    D3D11_SUBRESOURCE_DATA data{depth ? grayscale.data() : photo.pixels.data(), photo.width * (depth ? 1u : 4u), 0};
     ComPtr<ID3D11Texture2D> texture;
     check(device->CreateTexture2D(&desc, &data, &texture), "Upload wallpaper");
     ComPtr<ID3D11ShaderResourceView> view;
