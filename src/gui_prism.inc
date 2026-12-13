@@ -7,7 +7,8 @@ enum : UINT {
     prism_presets_id,
     prism_reactive_id, prism_lut_id, prism_lut_clear_id, prism_invert_id, prism_rate_id,
     prism_presets_combo_id, prism_apply_preset_id, prism_generate_id, prism_preset_name_id, prism_new_preset_id,
-    prism_rename_preset_id, prism_remove_preset_id, prism_uninstall_id, prism_detail_id = 550, prism_end_id = 580
+    prism_rename_preset_id, prism_remove_preset_id, prism_uninstall_id, prism_clear_cache_id,
+    prism_detail_id = 550, prism_end_id = 580
 };
 
 static constexpr const wchar_t* prism_styles[] = {
@@ -27,10 +28,69 @@ static constexpr UINT_PTR depth_install_timer = 840;
 DepthInstaller depth_installer;
 bool depth_busy{}, removing_depth{}, depth_ready{};
 HWND prism_uninstall{};
+HWND prism_clear_cache{};
+static constexpr UINT_PTR depth_storage_timer = 841;
+DepthStorage storage;
+std::future<DepthStorage> storage_task;
+bool clearing_cache{}, storage_again{};
+
+static std::wstring depth_size(std::optional<uintmax_t> bytes) {
+    if (!bytes) return L"Unavailable";
+    if (*bytes < 1024) return std::format(L"{} B", *bytes);
+    if (*bytes < 1024 * 1024) return std::format(L"{:.1f} KiB", *bytes / 1024.);
+    return std::format(L"{:.1f} MiB", *bytes / 1048576.);
+}
+
+void refresh_depth_storage(bool clear = false) {
+    if (page != prism_id || prism_tab != prism_depth_tab_id || depth_busy) return;
+    if (storage_task.valid()) { storage_again = true; return; }
+    const auto root = settings_path().parent_path();
+    if (!SetTimer(window, depth_storage_timer, 150, nullptr)) return;
+    try {
+        storage_task = std::async(std::launch::async, depth_storage, root, clear);
+    } catch (...) {
+        KillTimer(window, depth_storage_timer);
+        throw;
+    }
+    clearing_cache = clear;
+    update_depth_button();
+    InvalidateRect(window, nullptr, FALSE);
+}
+
+void poll_depth_storage() {
+    if (!storage_task.valid() || storage_task.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    KillTimer(window, depth_storage_timer);
+    storage = storage_task.get();
+    const bool cleared = std::exchange(clearing_cache, false);
+    if (cleared && !prism.depth_map.empty() && prism.depth_map.parent_path() == settings_path().parent_path() / L"depth-cache" &&
+        !std::filesystem::exists(prism.depth_map) && is_photo(status.clip) && !loading()) {
+        prism_command(L"effects.restore", prism_state);
+        clear_prism_history();
+    }
+    update_depth_button();
+    InvalidateRect(window, nullptr, FALSE);
+    if (storage.clear_failed && IsWindowVisible(window))
+        MessageBoxW(window, L"Some maps could not be removed. Close any programs using them and try again.",
+                    L"Depth cache", MB_OK | MB_ICONWARNING);
+    if (std::exchange(storage_again, false)) refresh_depth_storage();
+}
+
+void clear_depth_cache() {
+    if (storage_task.valid() || depth_busy || prism_depth_running || loading() || !storage.maps) return;
+    const auto message = std::format(L"Remove {} generated depth map{} ({})?\n\n"
+        L"Photos, built-in and imported maps, and the AI engine will stay in place. "
+        L"Wallpapers using these maps will need them generated again.",
+        storage.maps, storage.maps == 1 ? L"" : L"s", depth_size(storage.cache));
+    if (MessageBoxW(window, message.c_str(), L"Clear depth cache?", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES
+        && !prism_depth_running && !loading() && !storage_task.valid()) refresh_depth_storage(true);
+}
 
 void update_depth_button() {
-    EnableWindow(prism_uninstall, depth_ready && !depth_busy && !prism_depth_running && !loading());
-    EnableWindow(prism_generate, !removing_depth && (depth_busy || !depth_ready || prism_depth_running ||
+    EnableWindow(prism_clear_cache, storage.cache && storage.maps && !storage_task.valid() && !depth_busy &&
+                 !prism_depth_running && !loading());
+    set_text(prism_clear_cache, clearing_cache ? L"Clearing…" : L"Clear &cache");
+    EnableWindow(prism_uninstall, depth_ready && !clearing_cache && !depth_busy && !prism_depth_running && !loading());
+    EnableWindow(prism_generate, !clearing_cache && !removing_depth && (depth_busy || !depth_ready || prism_depth_running ||
                  (is_photo(status.clip) && !loading())));
     set_text(prism_generate, removing_depth ? L"Uninstalling…" : depth_busy ? L"&Cancel install" :
         !depth_ready ? L"&Install AI depth" :
@@ -67,6 +127,7 @@ void poll_depth_install() {
         depth_busy = false;
         removing_depth = false;
         depth_ready = DepthInstaller::ready(settings_path().parent_path());
+        refresh_depth_storage();
         update_depth_button();
         layout_prism();
         const auto error = depth_installer.error();
@@ -169,6 +230,7 @@ void initialize_prism() {
     prism_apply_preset = child(L"BUTTON", L"Apply &preset", WS_TABSTOP, prism_apply_preset_id);
     prism_generate = child(L"BUTTON", L"&Generate depth", WS_TABSTOP, prism_generate_id);
     prism_uninstall = child(L"BUTTON", L"&Uninstall AI depth", WS_TABSTOP, prism_uninstall_id);
+    prism_clear_cache = child(L"BUTTON", L"Clear &cache", WS_TABSTOP, prism_clear_cache_id);
     prism_preset_name = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, prism_preset_name_id);
     SendMessageW(prism_preset_name, EM_SETLIMITTEXT, 80, 0);
     SendMessageW(prism_preset_name, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Custom preset name"));
@@ -189,7 +251,7 @@ void initialize_prism() {
     update_prism();
 }
 
-int prism_top() const { return height - 245; }
+int prism_top() const { return height - 245 - (prism_tab == prism_depth_tab_id ? 50 : 0); }
 
 void layout_prism() {
     const bool visible = page == prism_id;
@@ -238,9 +300,10 @@ void layout_prism() {
         place(detail.control, left + detail.column * (detail_width + 10), y + 20 + 46 * detail.row,
               detail_width, 24, visible && prism_tab == detail.tab && (detail.tab != prism_depth_tab_id || photo));
     const int action = (body - 16) / 3;
-    place(prism_reset, left, y + 145, action, 35, visible);
-    place(prism_save, left + action + 8, y + 145, action, 35, visible);
-    place(prism_global, left + 2 * action + 16, y + 145, action, 35, visible);
+    place(prism_clear_cache, left + body - 118, y + 149, 110, 32, visible && prism_tab == prism_depth_tab_id);
+    place(prism_reset, left, height - 100, action, 35, visible);
+    place(prism_save, left + action + 8, height - 100, action, 35, visible);
+    place(prism_global, left + 2 * action + 16, height - 100, action, 35, visible);
 }
 
 void update_prism() {
@@ -281,6 +344,7 @@ void clear_prism_history() {
 void sync_prism(const Response& response) {
     if (prism_depth_running != response.prism_depth_running) {
         prism_depth_running = response.prism_depth_running;
+        if (!prism_depth_running) refresh_depth_storage();
         if (page == prism_id) InvalidateRect(window, nullptr, FALSE);
     }
     if (prism_error != response.prism_error) prism_error = response.prism_error;
@@ -490,6 +554,7 @@ void prism_action(UINT id, UINT notification) {
         prism_tab = id;
         if (id == prism_depth_tab_id && !depth_busy) {
             depth_ready = DepthInstaller::ready(settings_path().parent_path());
+            refresh_depth_storage();
             update_depth_button();
         }
         if (id == prism_presets_id) {
@@ -497,6 +562,7 @@ void prism_action(UINT id, UINT notification) {
             update_prism_preset_buttons();
         }
         layout_prism();
+        sync_home();
         InvalidateRect(window, nullptr, FALSE);
         for (auto control : prism_tabs) InvalidateRect(control, nullptr, FALSE);
         return;
@@ -508,6 +574,7 @@ void prism_action(UINT id, UINT notification) {
     case prism_depth_id: prism_command(prism.depth ? L"depth.off" : L"depth.on"); break;
     case prism_import_id: choose_prism_asset(true); break;
     case prism_uninstall_id: manage_depth_engine(true); break;
+    case prism_clear_cache_id: clear_depth_cache(); break;
     case prism_generate_id:
         if (removing_depth) break;
         if (depth_busy) depth_installer.cancel();
@@ -561,6 +628,12 @@ void paint_prism(COLORREF card, COLORREF ink, COLORREF dim) {
             canvas.outline(name_box, high_contrast ? ink : GetFocus() == prism_preset_name ? focus_color : border, 8);
         }
         if (prism_tab == prism_depth_tab_id) {
+            canvas.box(rect(x, y + 144, w, 42), card, 9);
+            const float half = (w - 130) / 2;
+            const auto engine = storage_task.valid() && !clearing_cache ? L"…" : depth_size(storage.engine);
+            const auto cache = storage_task.valid() ? L"…" : depth_size(storage.cache);
+            canvas.label(L"AI engine   " + engine, rect(x + 12, y + 144, half - 10, 42), 14, ink);
+            canvas.label(L"Depth cache   " + cache, rect(x + 12 + half, y + 144, half - 8, 42), 14, ink);
             const auto setup = depth_busy ?
                 std::format(L"Installing AI depth… {}%", depth_installer.progress()) :
                 !depth_installer.error().empty() && !depth_ready ? L"Install failed. Click to retry." :

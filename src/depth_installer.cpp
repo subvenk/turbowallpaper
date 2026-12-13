@@ -160,6 +160,56 @@ void remove_engine(const fs::path& root) {
 }
 }
 
+DepthStorage depth_storage(const fs::path& root, bool clear_cache) {
+    DepthStorage usage;
+    auto attributes = [](const fs::path& path) {
+        const auto flags = GetFileAttributesW(path.c_str());
+        if (flags == INVALID_FILE_ATTRIBUTES)
+            throw std::runtime_error("Cannot read depth storage.");
+        return flags;
+    };
+    auto directory = [&](const fs::path& path) {
+        if (!fs::exists(path)) return false;
+        if ((attributes(path) & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != FILE_ATTRIBUTE_DIRECTORY)
+            throw std::runtime_error("Unexpected depth storage location.");
+        return true;
+    };
+    try {
+        const auto engine = root / L"depth-engine";
+        uintmax_t bytes{};
+        if (directory(engine)) {
+            for (fs::recursive_directory_iterator it(engine), end; it != end; ++it) {
+                const auto flags = attributes(it->path());
+                if (flags & FILE_ATTRIBUTE_REPARSE_POINT) it.disable_recursion_pending();
+                else if (!(flags & FILE_ATTRIBUTE_DIRECTORY)) bytes += it->file_size();
+            }
+        }
+        usage.engine = bytes;
+    } catch (const std::exception&) { /* Keep the independent cache controls available. */ }
+    try {
+        const auto cache = root / L"depth-cache";
+        uintmax_t bytes{};
+        if (directory(cache)) {
+            for (const auto& file : fs::directory_iterator(cache)) {
+                // DepthJob commits a decimal uint64 fingerprint followed by .png.
+                // Ignore temporary worker files, links, subfolders and other images.
+                const auto name = file.path().filename().native();
+                if (name.size() < 5 || name.size() > 24 || !name.ends_with(L".png") ||
+                    name.find_first_not_of(L"0123456789") != name.size() - 4 ||
+                    (attributes(file.path()) & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) continue;
+                if (clear_cache) {
+                    if (DeleteFileW(file.path().c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND) continue;
+                    usage.clear_failed = true;
+                }
+                bytes += file.file_size();
+                ++usage.maps;
+            }
+        }
+        usage.cache = bytes;
+    } catch (const std::exception&) { usage.clear_failed = clear_cache; }
+    return usage;
+}
+
 bool DepthInstaller::ready(const fs::path& root) {
     const auto engine = root / L"depth-engine";
     std::error_code ec;

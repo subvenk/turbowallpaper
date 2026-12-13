@@ -1,9 +1,17 @@
 #pragma once
 #include "native.hpp"
 #include <atomic>
+#include <optional>
 #include <thread>
 
 namespace turbo {
+struct DepthStorage {
+    std::optional<uintmax_t> engine, cache;
+    size_t maps{};
+    bool clear_failed{};
+};
+DepthStorage depth_storage(const std::filesystem::path& root, bool clear_cache = false);
+
 class DepthInstaller {
 public:
     static bool ready(const std::filesystem::path& root);

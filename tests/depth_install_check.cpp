@@ -22,6 +22,20 @@ int wmain(int argc, wchar_t** argv) {
         std::ofstream(engine / "personal.jpg") << "test";
         fs::create_directory(root / "depth-cache");
         std::ofstream(root / "depth-cache/map.png") << "map";
+        const auto cache = root / "depth-cache";
+        std::ofstream(cache / "123.png") << "generated";
+        std::ofstream(cache / "18446744073709551615.png") << "second";
+        std::ofstream(cache / "123-5.pending.png") << "pending";
+        fs::create_directory(cache / "456.png");
+        std::ofstream(cache / "456.png/7.png") << "nested";
+        const auto before = turbo::depth_storage(root);
+        if (!before.engine || !*before.engine || before.cache != 15 || before.maps != 2) return 9;
+        const auto after = turbo::depth_storage(root, true);
+        if (after.clear_failed || after.cache != 0 || after.maps || after.engine != before.engine ||
+            !setup.ready(root) || fs::exists(cache / "123.png") || fs::exists(cache / "18446744073709551615.png") ||
+            !fs::exists(cache / "123-5.pending.png") || !fs::exists(cache / "456.png/7.png") ||
+            !fs::exists(cache / "map.png")) return 10;
+        std::ofstream(cache / "123.png") << "map";
         setup.uninstall(root);
         while (setup.running()) Sleep(10);
         if (setup.error().empty() || !fs::exists(engine / "personal.jpg") || !setup.ready(root)) return 6;
@@ -30,6 +44,8 @@ int wmain(int argc, wchar_t** argv) {
         while (setup.running()) Sleep(10);
         if (!setup.error().empty() || fs::exists(engine) || !fs::exists(root / "personal.jpg") ||
             !fs::exists(root / "depth-cache/map.png")) return 7;
+        const auto removed = turbo::depth_storage(root);
+        if (removed.engine != 0 || removed.cache != 3 || turbo::depth_storage(root, true).cache != 0) return 11;
         fs::remove_all(root);
         return 0;
     }

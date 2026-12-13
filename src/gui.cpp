@@ -22,6 +22,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <future>
 #include <iterator>
 #include <sstream>
 #include <utility>
@@ -776,6 +777,7 @@ struct Gui::Impl {
 
     void navigate(UINT id) {
         page = id;
+        refresh_depth_storage();
         offset = 0;
         if (in_library() && GetWindowTextLengthW(search)) SetWindowTextW(search, L"");
         reload();
@@ -1019,6 +1021,7 @@ struct Gui::Impl {
     }
 
     void show() {
+        refresh_depth_storage();
         reload();
         update_state();
         if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
@@ -1289,6 +1292,7 @@ struct Gui::Impl {
         case WM_COMMAND: on_command(LOWORD(wparam), HIWORD(wparam)); return 0;
         case WM_DROPFILES: drop_clip(reinterpret_cast<HDROP>(wparam)); return 0;
         case WM_TIMER:
+            if (wparam == depth_storage_timer) { poll_depth_storage(); return 0; }
             if (wparam == depth_install_timer) { poll_depth_install(); return 0; }
             break;
         case WM_CLOSE: ShowWindow(window, SW_HIDE); return 0;

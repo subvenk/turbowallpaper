@@ -271,12 +271,24 @@ private:
         }
     }
 
+    PrismSettings restored_prism(const std::wstring& value) const {
+        auto settings = parse_prism(value);
+        // Cache eviction and manual clears must not break a saved wallpaper or undo.
+        std::error_code ec;
+        if (settings.depth_map.parent_path() == path_.parent_path() / L"depth-cache" &&
+            !std::filesystem::exists(settings.depth_map, ec) && !ec) {
+            settings.depth_map.clear();
+            settings.depth = false;
+        }
+        return settings;
+    }
+
     PrismSettings load_prism(const std::filesystem::path& clip, bool* overridden = nullptr) {
         if (!library_) return {};
         const auto id = clip.empty() ? 0 : library_->db().lookup(clip).id;
         const auto per = id ? library_->db().preference(L"prism:" + std::to_wstring(id)) : L"";
         if (overridden) *overridden = !per.empty();
-        return parse_prism(per.empty() ? library_->db().preference(L"prism") : per);
+        return restored_prism(per.empty() ? library_->db().preference(L"prism") : per);
     }
 
     PrismSettings effective_prism() const {
@@ -539,9 +551,9 @@ private:
             scope = true;
         } else if (option == L"effects.global") {
             scope = false;
-            updated = parse_prism(db.preference(L"prism"));
+            updated = restored_prism(db.preference(L"prism"));
         } else if (option == L"effects.restore") {
-            updated = parse_prism(request.value);
+            updated = restored_prism(request.value);
         } else if (option == L"effects.reset") {
             updated = {};
             updated.enabled = prism_.enabled;

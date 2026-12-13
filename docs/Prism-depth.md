@@ -25,6 +25,12 @@ or using a built-in depth scene requires no download.
 
 ## Free up space
 
+**Effects → 3D Depth** shows the size of the installed AI engine and the
+total size of completed, generated depth maps. **Clear cache** removes only
+these generated maps after confirmation. It works even after uninstalling
+the engine. Photos, manually imported maps, built-in scenes and the engine
+stay in place. Select **Generate depth** to recreate a cleared map.
+
 Select **Effects → 3D Depth → Uninstall AI depth** and confirm. This removes
 the local model, worker and dedicated Python environment, freeing about
 270 MiB for a standard installation. Photos, imported maps and cached maps
