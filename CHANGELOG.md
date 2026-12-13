@@ -8,7 +8,9 @@
   Add bass pulse, adjust placement and save overrides per wallpaper.
   Reset defaults preserves the on/off switch.
 - Choose **Built-in** from the Library dropdown for eight original, silent
-  16-second 1080p30 loops. The first launch adds them without changing playback.
+  16-second 1440p30 loops. The first launch adds them without changing playback.
+  Sun and moon edges use soft transitions. Highlights drift and vary in
+  brightness, including the rim of Solar Eclipse.
 - Home mirrors the playing video while in front. Inactive windows use a
   cached still. The Visualizer tab draws audio over a still.
 - PowerShell supports visualizer controls and JSON diagnostics, including

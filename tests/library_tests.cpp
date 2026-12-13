@@ -135,6 +135,9 @@ int wmain(int argc, wchar_t** argv) {
         require(page.items.size() == 8, "Expected eight scenes.");
         for (const auto& item : page.items) {
             require(fs::file_size(item.clip) > 100000, "Empty scene.");
+            require(item.error.empty() && item.width == 2560 && item.height == 1440 &&
+                    item.codec == L"H.264" && item.fps == 30 && item.duration == 16 &&
+                    fs::is_regular_file(item.thumbnail), "Expected a playable 1440p30 scene.");
         }
         Request remove;
         remove.command = Command::library_remove;
