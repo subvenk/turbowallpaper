@@ -1,5 +1,13 @@
 # TurboWallpaper releases
 
+## 0.4.0-rc.2 · Prism
+
+- Reduced tearing around foreground edges when moving the mouse with 3D depth enabled.
+- Redrew sliders to prevent visual trails. Hold Shift while dragging for finer control, use the arrow keys to step, or click a value to type it. Hover over settings for help.
+- Redesigned Home around the wallpaper preview. Open Effects or built-in wallpapers directly from Home. Import multiple files or folders from Library.
+- Preview Fill and Fit on the selected display before applying changes.
+- Added an animated Skyline to the README with a still version for reduced motion.
+
 ## 0.4.0-rc.1 · Prism
 
 - Apply a JPEG, PNG, BMP or TIFF photo as your wallpaper. Still photos render once until something changes.

@@ -9,7 +9,7 @@ that matches the colors of your wallpaper. Use the native app or PowerShell.
 
 **[Download the Windows 11 x64 installer](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
 
-**[Try Prism v0.4.0-rc.1](https://github.com/subvenk/turbowallpaper/releases/tag/v0.4.0-rc.1)** for photo wallpapers, GPU effects and optional AI depth. The downloads above are for the stable release.
+**[Try Prism v0.4.0-rc.2](https://github.com/subvenk/turbowallpaper/releases/tag/v0.4.0-rc.2)** for photo wallpapers, GPU effects and optional AI depth. The downloads above are for the stable release.
 
 ![Skyline dashboard with a wallpaper preview and recent clips](assets/skyline.png)
 
