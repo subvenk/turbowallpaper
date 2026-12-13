@@ -130,6 +130,34 @@ void install(const fs::path& root, std::stop_token stop, std::atomic<int>& progr
     stage.path.clear();
     progress = 100;
 }
+
+void remove_engine(const fs::path& root) {
+    const auto engine = root / L"depth-engine";
+    auto reject_link = [](const fs::path& path) {
+        const auto attrs = GetFileAttributesW(path.c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+            throw std::runtime_error("Cannot safely remove a linked or inaccessible engine folder.");
+    };
+    reject_link(engine);
+    if (!DepthInstaller::ready(root))
+        throw std::runtime_error("The depth engine has changed. Reopen 3D Depth and try again.");
+    for (const auto& entry : fs::directory_iterator(engine)) {
+        const auto name = entry.path().filename();
+        if (name != L".venv" && name != L"Prism-Depth.py" &&
+            name != L"depth-anything-v2-small.onnx" && name != L"model.onnx_data")
+            throw std::runtime_error("Move unrelated files out of the depth-engine folder before uninstalling.");
+        if ((name == L".venv") != entry.is_directory())
+            throw std::runtime_error("Unexpected depth engine layout. Nothing was removed.");
+    }
+    for (const auto& entry : fs::recursive_directory_iterator(engine)) reject_link(entry.path());
+    // Detach the runtime first. A concurrent request cannot open a half-removed worker.
+    const auto detached = root / std::format(L"depth-uninstall-{}-{}", GetCurrentProcessId(), GetTickCount64());
+    fs::rename(engine, detached);
+    std::error_code ec;
+    fs::remove_all(detached, ec);
+    if (ec) throw std::runtime_error("Engine disabled. Close any programs using it and remove the remaining files in " +
+                                     utf8(detached.native()));
+}
 }
 
 bool DepthInstaller::ready(const fs::path& root) {
@@ -142,12 +170,27 @@ bool DepthInstaller::ready(const fs::path& root) {
 
 void DepthInstaller::start(const fs::path& root) {
     if (running_ || ready(root)) return;
+    launch(root, false);
+}
+
+void DepthInstaller::uninstall(const fs::path& root) {
+    if (running_ || !ready(root)) return;
+    launch(root, true);
+}
+
+void DepthInstaller::launch(const fs::path& root, bool removing) {
     error_.clear();
     progress_ = 0;
     running_ = true;
     try {
-        worker_ = std::jthread([this, root](std::stop_token stop) {
-            try { install(root, stop, progress_); }
+        worker_ = std::jthread([this, root, removing](std::stop_token stop) {
+            try {
+                if (removing) remove_engine(root);
+                else install(root, stop, progress_);
+            }
+            catch (const fs::filesystem_error&) {
+                if (!stop.stop_requested()) error_ = L"Check folder permissions and close any programs using the depth engine, then retry.";
+            }
             catch (const std::exception& ex) {
                 if (!stop.stop_requested()) error_ = wide(ex.what());
             }

@@ -57,13 +57,15 @@ add_executable(turbo-app WIN32 src/app.cpp src/gui.cpp src/depth_installer.cpp s
 set_target_properties(turbo-app PROPERTIES OUTPUT_NAME "TurboWallpaper.App")
 target_include_directories(turbo-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/assets" "${CMAKE_CURRENT_SOURCE_DIR}/wallpapers"
     "${CMAKE_CURRENT_SOURCE_DIR}/wallpapers/prism" "${CMAKE_CURRENT_SOURCE_DIR}/scripts")
-add_executable(depth-install-check EXCLUDE_FROM_ALL tests/depth_install_check.cpp src/depth_installer.cpp src/depth_worker.rc)
-target_include_directories(depth-install-check PRIVATE src scripts)
-target_link_libraries(depth-install-check PRIVATE advapi32)
 target_link_libraries(turbo-app PRIVATE turbo_control comctl32 dwmapi wtsapi32 uuid d2d1 dwrite windowscodecs comdlg32)
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(depth-install-check tests/depth_install_check.cpp src/depth_installer.cpp src/depth_worker.rc)
+    target_include_directories(depth-install-check PRIVATE src scripts)
+    target_link_libraries(depth-install-check PRIVATE advapi32)
+    add_test(NAME depth-uninstall COMMAND depth-install-check)
+    set_tests_properties(depth-uninstall PROPERTIES TIMEOUT 20)
     add_executable(turbo-library-tests tests/library_tests.cpp)
     target_link_libraries(turbo-library-tests PRIVATE turbo_control)
     add_dependencies(turbo-library-tests turbo-app)

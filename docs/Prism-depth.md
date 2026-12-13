@@ -23,6 +23,14 @@ Once installed, apply a photo and click **Generate depth**. The worker runs
 locally and exits after generating the map. Importing your own grayscale PNG
 or using a built-in depth scene requires no download.
 
+## Free up space
+
+Select **Effects → 3D Depth → Uninstall AI depth** and confirm. This removes
+the local model, worker and dedicated Python environment, freeing about
+270 MiB for a standard installation. Photos, imported maps and cached maps
+stay available. Wait for generation to finish or cancel it first. Use
+**Install AI depth** again whenever you want to generate new maps.
+
 ## Manual setup
 
 Use 64-bit Python 3.12 on Windows 11. Run the following from the TurboWallpaper

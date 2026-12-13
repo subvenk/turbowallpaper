@@ -7,7 +7,7 @@ enum : UINT {
     prism_presets_id,
     prism_reactive_id, prism_lut_id, prism_lut_clear_id, prism_invert_id, prism_rate_id,
     prism_presets_combo_id, prism_apply_preset_id, prism_generate_id, prism_preset_name_id, prism_new_preset_id,
-    prism_rename_preset_id, prism_remove_preset_id, prism_detail_id = 550, prism_end_id = 580
+    prism_rename_preset_id, prism_remove_preset_id, prism_uninstall_id, prism_detail_id = 550, prism_end_id = 580
 };
 
 static constexpr const wchar_t* prism_styles[] = {
@@ -25,26 +25,53 @@ ULONGLONG prism_last_edit_at{};
 bool prism_editing{}, prism_comparing{}, prism_overridden{}, prism_depth_running{};
 static constexpr UINT_PTR depth_install_timer = 840;
 DepthInstaller depth_installer;
-bool installing_depth{}, depth_ready{};
+bool depth_busy{}, removing_depth{}, depth_ready{};
+HWND prism_uninstall{};
 
 void update_depth_button() {
-    EnableWindow(prism_generate, installing_depth || !depth_ready || prism_depth_running ||
-                 (is_photo(status.clip) && !loading()));
-    set_text(prism_generate, installing_depth ? L"&Cancel install" :
+    EnableWindow(prism_uninstall, depth_ready && !depth_busy && !prism_depth_running && !loading());
+    EnableWindow(prism_generate, !removing_depth && (depth_busy || !depth_ready || prism_depth_running ||
+                 (is_photo(status.clip) && !loading())));
+    set_text(prism_generate, removing_depth ? L"Uninstalling…" : depth_busy ? L"&Cancel install" :
         !depth_ready ? L"&Install AI depth" :
         prism_depth_running ? L"&Cancel generation" : L"&Generate depth");
+}
+
+void manage_depth_engine(bool remove) {
+    if (depth_busy || prism_depth_running) return;
+    if (remove && MessageBoxW(window,
+        L"Remove the local AI model and its Python runtime?\n\n"
+        L"Your photos, wallpapers and saved depth maps will stay available. "
+        L"Generating new maps will require another download.",
+        L"Uninstall AI depth?", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
+    if (prism_depth_running || depth_busy) return;
+    const auto root = settings_path().parent_path();
+    if (!SetTimer(window, depth_install_timer, 250, nullptr))
+        throw std::runtime_error("Cannot schedule depth engine updates.");
+    try {
+        if (remove) depth_installer.uninstall(root);
+        else depth_installer.start(root);
+    } catch (...) {
+        KillTimer(window, depth_install_timer);
+        throw;
+    }
+    depth_busy = true;
+    removing_depth = remove;
+    update_depth_button();
+    InvalidateRect(window, nullptr, FALSE);
 }
 
 void poll_depth_install() {
     if (!depth_installer.running()) {
         KillTimer(window, depth_install_timer);
-        installing_depth = false;
+        depth_busy = false;
+        removing_depth = false;
         depth_ready = DepthInstaller::ready(settings_path().parent_path());
         update_depth_button();
         layout_prism();
         const auto error = depth_installer.error();
         if (!error.empty() && IsWindowVisible(window))
-            MessageBoxW(window, error.c_str(), L"AI depth installation failed", MB_OK | MB_ICONERROR);
+            MessageBoxW(window, error.c_str(), L"AI depth setup", MB_OK | MB_ICONERROR);
     }
     if (page == prism_id && prism_tab == prism_depth_tab_id) InvalidateRect(window, nullptr, FALSE);
 }
@@ -141,6 +168,7 @@ void initialize_prism() {
     select_if_changed(prism_presets_combo, 0);
     prism_apply_preset = child(L"BUTTON", L"Apply &preset", WS_TABSTOP, prism_apply_preset_id);
     prism_generate = child(L"BUTTON", L"&Generate depth", WS_TABSTOP, prism_generate_id);
+    prism_uninstall = child(L"BUTTON", L"&Uninstall AI depth", WS_TABSTOP, prism_uninstall_id);
     prism_preset_name = child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, prism_preset_name_id);
     SendMessageW(prism_preset_name, EM_SETLIMITTEXT, 80, 0);
     SendMessageW(prism_preset_name, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Custom preset name"));
@@ -197,6 +225,8 @@ void layout_prism() {
     place(prism_rate, left + 122, y + 3, 114, 144, bloom);
     place(prism_invert, x + 157, y, column - 157, 36, depth);
     place(prism_generate, photo ? x : left, y, 148, 36, visible && prism_tab == prism_depth_tab_id);
+    place(prism_uninstall, x + column - 148, photo ? y + 41 : y, 148, 36,
+          visible && prism_tab == prism_depth_tab_id && depth_ready);
     place(prism_presets_combo, left, y + 10, column, 330, presets);
     place(prism_apply_preset, x, y + 10, 118, 36, presets);
     place(prism_preset_name, left + 8, y + 74, column - 16, 21, presets);
@@ -458,7 +488,7 @@ void prism_action(UINT id, UINT notification) {
     if (notification != BN_CLICKED) return;
     if (id >= prism_overview_id && id <= prism_presets_id) {
         prism_tab = id;
-        if (id == prism_depth_tab_id && !installing_depth) {
+        if (id == prism_depth_tab_id && !depth_busy) {
             depth_ready = DepthInstaller::ready(settings_path().parent_path());
             update_depth_button();
         }
@@ -477,19 +507,12 @@ void prism_action(UINT id, UINT notification) {
     case prism_particles_id: prism_command(prism.particles ? L"particles.off" : L"particles.on"); break;
     case prism_depth_id: prism_command(prism.depth ? L"depth.off" : L"depth.on"); break;
     case prism_import_id: choose_prism_asset(true); break;
+    case prism_uninstall_id: manage_depth_engine(true); break;
     case prism_generate_id:
-        if (installing_depth) depth_installer.cancel();
-        else if (!depth_ready) {
-            depth_installer.start(settings_path().parent_path());
-            installing_depth = true;
-            if (!SetTimer(window, depth_install_timer, 250, nullptr)) {
-                depth_installer.cancel();
-                installing_depth = false;
-                throw std::runtime_error("Cannot schedule depth installation updates.");
-            }
-            update_depth_button();
-            InvalidateRect(window, nullptr, FALSE);
-        } else prism_command(prism_depth_running ? L"depth.cancel" : L"depth.generate");
+        if (removing_depth) break;
+        if (depth_busy) depth_installer.cancel();
+        else if (!depth_ready) manage_depth_engine(false);
+        else prism_command(prism_depth_running ? L"depth.cancel" : L"depth.generate");
         break;
     case prism_lut_id: choose_prism_asset(false); break;
     case prism_lut_clear_id: prism_command(L"effects.lut"); break;
@@ -538,7 +561,7 @@ void paint_prism(COLORREF card, COLORREF ink, COLORREF dim) {
             canvas.outline(name_box, high_contrast ? ink : GetFocus() == prism_preset_name ? focus_color : border, 8);
         }
         if (prism_tab == prism_depth_tab_id) {
-            const auto setup = installing_depth ?
+            const auto setup = depth_busy ?
                 std::format(L"Installing AI depth… {}%", depth_installer.progress()) :
                 !depth_installer.error().empty() && !depth_ready ? L"Install failed. Click to retry." :
                 L"155 MiB download · Runs locally";
@@ -547,9 +570,9 @@ void paint_prism(COLORREF card, COLORREF ink, COLORREF dim) {
                 canvas.label(std::format(L"Depth strength   {}%", prism.strength), rect(x, y + 82, column, 27), 14, ink);
                 const auto detail = prism_depth_running ? L"Generating a depth map…" :
                     prism.depth_map.empty() ? L"Generate or import a depth map." : prism.depth_map.filename().native();
-                canvas.label(depth_ready ? detail : setup, rect(x2, y + 41, column, 36), 14, dim);
+                canvas.label(depth_ready ? detail : setup, rect(x2, y + 41, depth_ready ? column - 156 : column, 36), 14, dim);
             } else {
-                canvas.label(depth_ready ? L"AI depth installed" : setup, rect(x + 162, y, w - 162, 36), 14, ink);
+                canvas.label(depth_ready ? L"AI depth installed" : setup, rect(x + 162, y, depth_ready ? w - 318 : w - 162, 36), 14, ink);
                 canvas.label(L"Apply a photo to generate or import a depth map.", rect(x, y + 41, w, 36), 14, dim);
             }
         }
