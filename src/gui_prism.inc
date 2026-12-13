@@ -33,16 +33,45 @@ static constexpr UINT_PTR depth_storage_timer = 841;
 DepthStorage storage;
 std::future<DepthStorage> storage_task;
 bool clearing_cache{}, storage_again{};
+uint64_t depth_request{};
+std::wstring depth_result;
 
-static std::wstring depth_size(std::optional<uintmax_t> bytes) {
-    if (!bytes) return L"Unavailable";
-    if (*bytes < 1024) return std::format(L"{} B", *bytes);
-    if (*bytes < 1024 * 1024) return std::format(L"{:.1f} KiB", *bytes / 1024.);
-    return std::format(L"{:.1f} MiB", *bytes / 1048576.);
+// The pipe stays available during downloads. Only the initiating CLI polls its result.
+std::wstring depth_action(const Request& request) {
+    if (!request.id) throw std::runtime_error("Missing depth operation ID.");
+    if (request.option == L"depth.progress") {
+        if (request.id != depth_request) throw std::runtime_error("Depth operation is no longer available.");
+        if (!depth_result.empty()) return depth_result;
+        return clearing_cache || removing_depth ? L"busy" : L"busy " + std::to_wstring(depth_installer.progress());
+    }
+    if (depth_busy || clearing_cache || prism_depth_running)
+        throw std::runtime_error("Another depth operation is in progress.");
+    if (request.option != L"depth.install" && !request.enabled)
+        throw std::runtime_error("Confirm removal first.");
+    if (request.option == L"depth.clear-cache") {
+        if (storage_task.valid()) throw std::runtime_error("Storage is being measured. Retry shortly.");
+        refresh_depth_storage(true);
+        if (!clearing_cache) throw std::runtime_error("Could not start cache cleanup.");
+    } else {
+        const bool remove = request.option == L"depth.uninstall";
+        depth_ready = DepthInstaller::ready(settings_path().parent_path());
+        if (depth_ready != remove) return remove ? L"AI depth is not installed." : L"AI depth is already installed.";
+        manage_depth_engine(remove, true);
+        if (!depth_busy) throw std::runtime_error("Could not start depth setup.");
+    }
+    depth_request = request.id;
+    depth_result.clear();
+    return L"busy";
+}
+
+bool finish_depth_request(const std::wstring& error, const wchar_t* success) {
+    if (!depth_request || !depth_result.empty()) return false;
+    depth_result = error.empty() ? success : L"error " + error;
+    return true;
 }
 
 void refresh_depth_storage(bool clear = false) {
-    if (page != prism_id || prism_tab != prism_depth_tab_id || depth_busy) return;
+    if ((!clear && (page != prism_id || prism_tab != prism_depth_tab_id)) || depth_busy) return;
     if (storage_task.valid()) { storage_again = true; return; }
     const auto root = settings_path().parent_path();
     if (!SetTimer(window, depth_storage_timer, 150, nullptr)) return;
@@ -69,9 +98,12 @@ void poll_depth_storage() {
     }
     update_depth_button();
     InvalidateRect(window, nullptr, FALSE);
-    if (storage.clear_failed && IsWindowVisible(window))
-        MessageBoxW(window, L"Some maps could not be removed. Close any programs using them and try again.",
-                    L"Depth cache", MB_OK | MB_ICONWARNING);
+    if (cleared) {
+        const std::wstring error = storage.clear_failed ?
+            L"Some maps could not be removed. Close any programs using them and try again." : L"";
+        if (!finish_depth_request(error, L"Depth cache cleared.") && !error.empty() && IsWindowVisible(window))
+            MessageBoxW(window, error.c_str(), L"Depth cache", MB_OK | MB_ICONWARNING);
+    }
     if (std::exchange(storage_again, false)) refresh_depth_storage();
 }
 
@@ -97,9 +129,9 @@ void update_depth_button() {
         prism_depth_running ? L"&Cancel generation" : L"&Generate depth");
 }
 
-void manage_depth_engine(bool remove) {
+void manage_depth_engine(bool remove, bool confirmed = false) {
     if (depth_busy || prism_depth_running) return;
-    if (remove && MessageBoxW(window,
+    if (remove && !confirmed && MessageBoxW(window,
         L"Remove the local AI model and its Python runtime?\n\n"
         L"Your photos, wallpapers and saved depth maps will stay available. "
         L"Generating new maps will require another download.",
@@ -125,13 +157,16 @@ void poll_depth_install() {
     if (!depth_installer.running()) {
         KillTimer(window, depth_install_timer);
         depth_busy = false;
-        removing_depth = false;
+        const bool removed = std::exchange(removing_depth, false);
         depth_ready = DepthInstaller::ready(settings_path().parent_path());
         refresh_depth_storage();
         update_depth_button();
         layout_prism();
-        const auto error = depth_installer.error();
-        if (!error.empty() && IsWindowVisible(window))
+        auto error = depth_installer.error();
+        if (error.empty() && depth_request && depth_result.empty() && depth_ready == removed)
+            error = L"AI depth operation cancelled or incomplete.";
+        if (!finish_depth_request(error, removed ? L"AI depth uninstalled." : L"AI depth installed.") &&
+            !error.empty() && IsWindowVisible(window))
             MessageBoxW(window, error.c_str(), L"AI depth setup", MB_OK | MB_ICONERROR);
     }
     if (page == prism_id && prism_tab == prism_depth_tab_id) InvalidateRect(window, nullptr, FALSE);

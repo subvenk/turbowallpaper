@@ -1380,6 +1380,10 @@ void Gui::preview(const AudioFrame& frame, float alpha, const Palette& colors) n
 
 void Gui::show() { impl_->show(); }
 
+std::wstring Gui::depth_action(const Request& request) { return impl_->depth_action(request); }
+
+bool Gui::depth_busy() const { return impl_->depth_busy || impl_->clearing_cache; }
+
 void Gui::refresh(const Response& response) { impl_->refresh(response); }
 
 void Gui::restore_tray() { impl_->restore_tray(); }

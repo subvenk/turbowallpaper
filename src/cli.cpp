@@ -1,4 +1,6 @@
 #include "control.hpp"
+#include "depth_installer.hpp"
+#include "settings.hpp"
 #include "visual_options.hpp"
 #include "prism_settings.hpp"
 #include "native.hpp"
@@ -10,6 +12,7 @@
 #include <span>
 #include <utility>
 #include <fstream>
+#include <format>
 
 namespace {
 
@@ -42,6 +45,10 @@ constexpr std::wstring_view help =
     L"  bloom on|off | intensity|threshold|radius 0..100\r\n"
     L"  particles on|off | style rain|snow|petals|fireflies|embers|dust|stars|bokeh\r\n"
     L"  depth generate|cancel | import <map.png> | on|off | strength 0..100 | invert on|off\r\n"
+    L"  depth install              Download and verify the optional local AI engine.\r\n"
+    L"  depth usage [--json]       Show engine and generated map storage.\r\n"
+    L"  depth uninstall [--yes]    Remove the AI engine and retain cached maps.\r\n"
+    L"  depth clear-cache [--yes]  Delete generated maps only.\r\n"
     L"  camera mode still|cinematic|mouse|breathing|orbit|music|hybrid\r\n"
     L"  preset list | apply <name> | save <name> | remove <name>\r\n"
     L"  preset rename <name> <new-name> | export <name> <file.json> | import <file.json>\r\n"
@@ -180,7 +187,19 @@ Invocation parse(std::span<wchar_t*> arguments) {
         auto& r = invocation.request;
         r.command = Command::prism;
         r.option = std::wstring(input) + L'.' + arguments[1];
-        if (r.option == L"effects.status" || r.option == L"effects.save" ||
+        if (r.option == L"depth.install" || r.option == L"depth.uninstall" || r.option == L"depth.clear-cache") {
+            if (arguments.size() == 3) {
+                if (r.option == L"depth.install" || std::wstring_view(arguments[2]) != L"--yes")
+                    throw UsageError("Unexpected depth argument.");
+                r.enabled = true;
+            }
+            r.id = (static_cast<uint64_t>(GetCurrentProcessId()) << 32) | GetTickCount();
+        } else if (r.option == L"depth.usage" || r.option == L"depth.status") {
+            r.option = L"depth.usage";
+            invocation.json = arguments.size() == 3;
+            if (invocation.json && std::wstring_view(arguments[2]) != L"--json")
+                throw UsageError("Use depth usage [--json].");
+        } else if (r.option == L"effects.status" || r.option == L"effects.save" ||
             r.option == L"effects.global" || r.option == L"effects.reset" ||
             r.option == L"depth.generate" || r.option == L"depth.cancel") {
             invocation.json = arguments.size() == 3 && r.option == L"effects.status" &&
@@ -463,6 +482,71 @@ std::wstring monitor_text(const std::vector<Display>& displays) {
     return result;
 }
 
+int show_depth_usage(bool json) {
+    const auto root = settings_path().parent_path();
+    const auto usage = depth_storage(root);
+    const bool installed = DepthInstaller::ready(root);
+    if (json) {
+        const auto number = [](auto n) { return n ? std::to_wstring(*n) : std::wstring(L"null"); };
+        write_output(STD_OUTPUT_HANDLE, std::format(
+            L"{{\"installed\":{},\"engine_bytes\":{},\"cache_bytes\":{},\"cached_maps\":{}}}\r\n",
+            installed, number(usage.engine), number(usage.cache),
+            usage.cache ? std::to_wstring(usage.maps) : L"null"));
+    } else {
+        write_output(STD_OUTPUT_HANDLE, std::format(L"AI depth: {}\r\nEngine: {}\r\nDepth cache: {}{}\r\n",
+            installed ? L"installed" : L"not installed", depth_size(usage.engine), depth_size(usage.cache),
+            usage.cache ? std::format(L" ({} map{})", usage.maps, usage.maps == 1 ? L"" : L"s") : L""));
+    }
+    if (usage.engine && usage.cache) return 0;
+    write_output(STD_ERROR_HANDLE, L"Could not read all depth storage locations.\r\n");
+    return 1;
+}
+
+int manage_depth(Request request) {
+    DWORD mode{};
+    if (request.option != L"depth.install" && !request.enabled) {
+        const auto input = GetStdHandle(STD_INPUT_HANDLE);
+        if (!GetConsoleMode(input, &mode) || !GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &mode))
+            throw UsageError("Use --yes to confirm this operation in a script.");
+        write_output(STD_ERROR_HANDLE, request.option == L"depth.uninstall" ?
+            L"Uninstall AI depth? Cached maps will be kept. [y/N] " :
+            L"Delete all generated depth maps? You will need to generate them again. [y/N] ");
+        wchar_t answer[32]{};
+        DWORD length{};
+        if (!ReadConsoleW(input, answer, 31, &length, nullptr)) return 1;
+        std::wstring text(answer, length);
+        text.resize(text.find_last_not_of(L" \r\n\t") + 1);
+        if (_wcsicmp(text.c_str(), L"y") && _wcsicmp(text.c_str(), L"yes")) {
+            write_output(STD_ERROR_HANDLE, L"Cancelled.\r\n");
+            return 1;
+        }
+        request.enabled = true;
+    }
+    const bool console = GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &mode) != FALSE;
+    bool showing = false;
+    for (;;) {
+        const auto response = send_request(request, request.option != L"depth.progress");
+        const auto& message = response.prism_message;
+        if (response.result != Result::success || !message.starts_with(L"busy")) {
+            if (showing) write_output(STD_ERROR_HANDLE, L"\r\n");
+            if (response.result != Result::success || message.empty() || message.starts_with(L"error ")) {
+                const auto error = response.result != Result::success ? response.error :
+                    message.empty() ? L"Depth controller unavailable." : message.substr(6);
+                write_output(STD_ERROR_HANDLE, error + L"\r\n");
+                return response.result == Result::unavailable ? 3 : 1;
+            }
+            write_output(STD_OUTPUT_HANDLE, message + L"\r\n");
+            return 0;
+        }
+        if (console && message.starts_with(L"busy ")) {
+            write_output(STD_ERROR_HANDLE, L"\rInstalling AI depth... " + message.substr(5) + L"%");
+            showing = true;
+        }
+        request.option = L"depth.progress";
+        Sleep(400);
+    }
+}
+
 int run(const Invocation& invocation) {
     if (invocation.show_help) {
         write_output(STD_OUTPUT_HANDLE, help);
@@ -470,6 +554,9 @@ int run(const Invocation& invocation) {
     }
 
     const auto command = invocation.request.command;
+    if (command == Command::prism && invocation.request.option == L"depth.usage")
+        return show_depth_usage(invocation.json);
+    if (command == Command::prism && invocation.request.id) return manage_depth(invocation.request);
     const bool start = command >= Command::library_add || command == Command::set || command == Command::resume ||
                        command == Command::gui || command == Command::startup || command == Command::play_during_fullscreen;
     const auto response = send_request(invocation.request, start);

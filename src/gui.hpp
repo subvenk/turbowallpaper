@@ -18,6 +18,8 @@ public:
     Gui& operator=(const Gui&) = delete;
 
     void show();
+    std::wstring depth_action(const Request& request);
+    bool depth_busy() const;
     void preview(const AudioFrame& frame, float alpha, const Palette& colors) noexcept;
     void refresh(const Response& response);
     void restore_tray();

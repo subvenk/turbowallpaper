@@ -23,6 +23,25 @@ Once installed, apply a photo and click **Generate depth**. The worker runs
 locally and exits after generating the map. Importing your own grayscale PNG
 or using a built-in depth scene requires no download.
 
+## Manage AI depth from PowerShell
+
+~~~powershell
+turbowallpaper depth install
+turbowallpaper depth usage
+$usage = turbowallpaper depth usage --json | ConvertFrom-Json
+$usage | Select-Object installed, engine_bytes, cache_bytes, cached_maps
+~~~
+
+The usage command works with the controller closed. Sizes in JSON are byte
+counts. Unreadable sizes are `null` and the command exits with a nonzero code.
+Installation waits for the verified engine to be ready. An existing installation
+is reused without downloading it again.
+
+Run `turbowallpaper depth clear-cache` to remove generated maps or
+`turbowallpaper depth uninstall` to remove the engine while keeping the maps.
+Both default to **No**. For unattended use, append `--yes` to the chosen
+command. Check `$LASTEXITCODE` for zero before continuing.
+
 ## Free up space
 
 **Effects → 3D Depth** shows the size of the installed AI engine and the

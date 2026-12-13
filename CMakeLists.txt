@@ -47,13 +47,13 @@ target_include_directories(turbo_audio PUBLIC src)
 target_link_libraries(turbo_audio PUBLIC ole32)
 
 add_library(turbo_control STATIC src/pipe.cpp src/settings.cpp src/catalog.cpp src/analysis.cpp src/library.cpp
-    src/visual_options.cpp src/resonance.cpp src/prism_settings.cpp src/prism_depth.cpp)
+    src/visual_options.cpp src/resonance.cpp src/prism_settings.cpp src/prism_depth.cpp src/depth_installer.cpp)
 target_link_libraries(turbo_control PUBLIC turbo_audio turbo_playback advapi32 shell32 windowsapp winsqlite3 windowscodecs)
 
 add_executable(turbowallpaper src/cli.cpp)
 target_link_libraries(turbowallpaper PRIVATE turbo_control)
 
-add_executable(turbo-app WIN32 src/app.cpp src/gui.cpp src/depth_installer.cpp src/app.manifest src/app.rc src/depth_worker.rc)
+add_executable(turbo-app WIN32 src/app.cpp src/gui.cpp src/app.manifest src/app.rc src/depth_worker.rc)
 set_target_properties(turbo-app PROPERTIES OUTPUT_NAME "TurboWallpaper.App")
 target_include_directories(turbo-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/assets" "${CMAKE_CURRENT_SOURCE_DIR}/wallpapers"
     "${CMAKE_CURRENT_SOURCE_DIR}/wallpapers/prism" "${CMAKE_CURRENT_SOURCE_DIR}/scripts")

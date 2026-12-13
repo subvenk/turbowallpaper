@@ -160,6 +160,13 @@ void remove_engine(const fs::path& root) {
 }
 }
 
+std::wstring depth_size(std::optional<uintmax_t> bytes) {
+    if (!bytes) return L"Unavailable";
+    if (*bytes < 1024) return std::format(L"{} B", *bytes);
+    if (*bytes < 1024 * 1024) return std::format(L"{:.1f} KiB", *bytes / 1024.);
+    return std::format(L"{:.1f} MiB", *bytes / 1048576.);
+}
+
 DepthStorage depth_storage(const fs::path& root, bool clear_cache) {
     DepthStorage usage;
     auto attributes = [](const fs::path& path) {

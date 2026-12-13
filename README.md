@@ -80,6 +80,12 @@ Enable **GPU effects** and **3D depth**, then choose **Cinematic drift**.
 Lighter areas move more with the camera. Try inverted depth or background blur.
 [Automatic depth setup](docs/Prism-depth.md)
 
+PowerShell supports the same AI depth controls. Use `turbowallpaper depth install`
+to set up the engine and `turbowallpaper depth usage --json` to check storage.
+`turbowallpaper depth clear-cache` removes generated maps.
+`turbowallpaper depth uninstall` keeps the maps and removes the engine.
+Both removal commands ask for confirmation. Use `--yes` in scripts.
+
 The **Built-in** library filter includes six 1440p scenes with depth already
 authored. Apply Bayside, Ronin, Event Horizon, Silent Summit, Neon District,
 or Emberfall to try depth without installing the optional worker.

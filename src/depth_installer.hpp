@@ -11,6 +11,7 @@ struct DepthStorage {
     bool clear_failed{};
 };
 DepthStorage depth_storage(const std::filesystem::path& root, bool clear_cache = false);
+std::wstring depth_size(std::optional<uintmax_t> bytes);
 
 class DepthInstaller {
 public:

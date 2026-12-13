@@ -468,8 +468,15 @@ private:
     }
 
     void update_prism(const Request& request) {
-        if (!library_) throw std::runtime_error("Prism settings are unavailable.");
         const auto& option = request.option;
+        if (option == L"depth.install" || option == L"depth.uninstall" ||
+            option == L"depth.clear-cache" || option == L"depth.progress") {
+            if (option != L"depth.progress" && (depth_job_.running() || pending_))
+                throw std::runtime_error("Wait for loading or depth generation to finish first.");
+            prism_message_ = gui_->depth_action(request);
+            return;
+        }
+        if (!library_) throw std::runtime_error("Prism settings are unavailable.");
         if (option == L"effects.status") return;
         auto& db = library_->db();
         const auto item = settings_.clip.empty() ? LibraryItem{} : db.lookup(settings_.clip);
@@ -481,6 +488,7 @@ private:
             return;
         }
         if (option == L"depth.generate") {
+            if (gui_->depth_busy()) throw std::runtime_error("Wait for depth storage management to finish.");
             if (pending_ || !item.id) throw std::runtime_error("Choose a photo and wait for it to load.");
             const auto cached = depth_job_.begin(path_.parent_path(), settings_.clip);
             if (!cached.empty()) use_generated_depth(cached);
