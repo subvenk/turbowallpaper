@@ -5,7 +5,25 @@ Small. The worker processes each requested photo once, then exits. The app can
 reuse the generated map for parallax. Manually imported maps work with the
 standard TurboWallpaper installation.
 
-## Set up the worker
+## Install from the app
+
+Open **Effects → 3D Depth** and select **Install AI depth**. The download
+is about 155 MiB and needs 500 MiB of free space during setup. The installed
+engine uses about 270 MiB, plus up to 512 MiB for cached depth maps. Setup
+works while a video is playing and does not require administrator access.
+
+The installer downloads embedded Python from python.org, runtime packages
+from PyPI and the model from Hugging Face. It uses Windows curl and tar,
+checks each download against a pinned SHA-256 digest, and tests the model
+before making the engine available. You can cancel and retry. Setup preserves
+existing manual installations. If setup reports an incomplete folder, move
+`%LOCALAPPDATA%\TurboWallpaper\depth-engine` aside and retry.
+
+Once installed, apply a photo and click **Generate depth**. The worker runs
+locally and exits after generating the map. Importing your own grayscale PNG
+or using a built-in depth scene requires no download.
+
+## Manual setup
 
 Use 64-bit Python 3.12 on Windows 11. Run the following from the TurboWallpaper
 source folder, where `scripts\Prism-Depth.py` is available. The virtual

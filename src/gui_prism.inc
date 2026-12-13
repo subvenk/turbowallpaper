@@ -23,6 +23,31 @@ std::vector<std::wstring> prism_history, prism_future;
 std::wstring prism_last_edit;
 ULONGLONG prism_last_edit_at{};
 bool prism_editing{}, prism_comparing{}, prism_overridden{}, prism_depth_running{};
+static constexpr UINT_PTR depth_install_timer = 840;
+DepthInstaller depth_installer;
+bool installing_depth{}, depth_ready{};
+
+void update_depth_button() {
+    EnableWindow(prism_generate, installing_depth || !depth_ready || prism_depth_running ||
+                 (is_photo(status.clip) && !loading()));
+    set_text(prism_generate, installing_depth ? L"&Cancel install" :
+        !depth_ready ? L"&Install AI depth" :
+        prism_depth_running ? L"&Cancel generation" : L"&Generate depth");
+}
+
+void poll_depth_install() {
+    if (!depth_installer.running()) {
+        KillTimer(window, depth_install_timer);
+        installing_depth = false;
+        depth_ready = DepthInstaller::ready(settings_path().parent_path());
+        update_depth_button();
+        layout_prism();
+        const auto error = depth_installer.error();
+        if (!error.empty() && IsWindowVisible(window))
+            MessageBoxW(window, error.c_str(), L"AI depth installation failed", MB_OK | MB_ICONERROR);
+    }
+    if (page == prism_id && prism_tab == prism_depth_tab_id) InvalidateRect(window, nullptr, FALSE);
+}
 UINT prism_tab{prism_overview_id};
 HWND prism_power{}, prism_bloom{}, prism_particles{}, prism_depth{};
 HWND prism_style{}, prism_camera{}, prism_import{}, prism_reset{}, prism_save{}, prism_global{};
@@ -81,6 +106,7 @@ std::array<PrismDetail, 21> prism_details{{
 }};
 
 void initialize_prism() {
+    depth_ready = DepthInstaller::ready(settings_path().parent_path());
     constexpr DWORD check_style = WS_TABSTOP | BS_AUTOCHECKBOX;
     prism_power = child(L"BUTTON", L"GPU &effects", check_style, prism_power_id);
     prism_bloom = child(L"BUTTON", L"&Bloom", check_style, prism_bloom_id);
@@ -156,7 +182,6 @@ void layout_prism() {
     const int segment = (body + 8) / static_cast<int>(prism_tabs.size());
     for (int i = 0; i < static_cast<int>(prism_tabs.size()); ++i) {
         place(prism_tabs[i], left + i * segment, y - 42, segment - 8, 32, visible);
-        EnableWindow(prism_tabs[i], i != prism_depth_tab_id - prism_overview_id || photo);
     }
     place(prism_particles, left, y, column - 92, 36, overview);
     place(prism_bloom, overview ? left + column - 84 : left, y, 84, 36, overview || bloom);
@@ -171,7 +196,7 @@ void layout_prism() {
     place(prism_lut_clear, left + 132, y + 100, 103, 35, color);
     place(prism_rate, left + 122, y + 3, 114, 144, bloom);
     place(prism_invert, x + 157, y, column - 157, 36, depth);
-    place(prism_generate, x, y, 148, 36, depth);
+    place(prism_generate, photo ? x : left, y, 148, 36, visible && prism_tab == prism_depth_tab_id);
     place(prism_presets_combo, left, y + 10, column, 330, presets);
     place(prism_apply_preset, x, y + 10, 118, 36, presets);
     place(prism_preset_name, left + 8, y + 74, column - 16, 21, presets);
@@ -211,8 +236,7 @@ void update_prism() {
     EnableWindow(prism_save, current.id && !loading());
     EnableWindow(prism_global, prism_overridden && !loading());
     EnableWindow(prism_import, !loading());
-    EnableWindow(prism_generate, !loading() || prism_depth_running);
-    set_text(prism_generate, prism_depth_running ? L"&Cancel generation" : L"&Generate depth");
+    update_depth_button();
     EnableWindow(prism_undo, !prism_history.empty() && !loading());
     EnableWindow(prism_redo, !prism_future.empty() && !loading());
     EnableWindow(prism_compare, prism.enabled && status.playback == Playback::playing);
@@ -434,6 +458,10 @@ void prism_action(UINT id, UINT notification) {
     if (notification != BN_CLICKED) return;
     if (id >= prism_overview_id && id <= prism_presets_id) {
         prism_tab = id;
+        if (id == prism_depth_tab_id && !installing_depth) {
+            depth_ready = DepthInstaller::ready(settings_path().parent_path());
+            update_depth_button();
+        }
         if (id == prism_presets_id) {
             load_prism_presets();
             update_prism_preset_buttons();
@@ -449,7 +477,20 @@ void prism_action(UINT id, UINT notification) {
     case prism_particles_id: prism_command(prism.particles ? L"particles.off" : L"particles.on"); break;
     case prism_depth_id: prism_command(prism.depth ? L"depth.off" : L"depth.on"); break;
     case prism_import_id: choose_prism_asset(true); break;
-    case prism_generate_id: prism_command(prism_depth_running ? L"depth.cancel" : L"depth.generate"); break;
+    case prism_generate_id:
+        if (installing_depth) depth_installer.cancel();
+        else if (!depth_ready) {
+            depth_installer.start(settings_path().parent_path());
+            installing_depth = true;
+            if (!SetTimer(window, depth_install_timer, 250, nullptr)) {
+                depth_installer.cancel();
+                installing_depth = false;
+                throw std::runtime_error("Cannot schedule depth installation updates.");
+            }
+            update_depth_button();
+            InvalidateRect(window, nullptr, FALSE);
+        } else prism_command(prism_depth_running ? L"depth.cancel" : L"depth.generate");
+        break;
     case prism_lut_id: choose_prism_asset(false); break;
     case prism_lut_clear_id: prism_command(L"effects.lut"); break;
     case prism_reactive_id: prism_command(L"particles.reactive", prism.reactive ? L"off" : L"on"); break;
@@ -483,7 +524,7 @@ void paint_prism(COLORREF card, COLORREF ink, COLORREF dim) {
     if (prism_tab != prism_overview_id) {
         const float stride = static_cast<float>((body - 20) / 3 + 10);
         for (const auto& detail : prism_details) {
-            if (prism_tab != detail.tab) continue;
+              if (prism_tab != detail.tab || (prism_tab == prism_depth_tab_id && !is_photo(status.clip))) continue;
             canvas.label(std::format(L"{}   {}", detail.label, detail.value(detail.position(prism))),
                 rect(x + detail.column * stride, y + 46 * detail.row, stride - 10, 20), 14, ink);
         }
@@ -497,13 +538,20 @@ void paint_prism(COLORREF card, COLORREF ink, COLORREF dim) {
             canvas.outline(name_box, high_contrast ? ink : GetFocus() == prism_preset_name ? focus_color : border, 8);
         }
         if (prism_tab == prism_depth_tab_id) {
+            const auto setup = installing_depth ?
+                std::format(L"Installing AI depth… {}%", depth_installer.progress()) :
+                !depth_installer.error().empty() && !depth_ready ? L"Install failed. Click to retry." :
+                L"155 MiB download · Runs locally";
             if (is_photo(status.clip)) {
                 canvas.label(L"Camera", rect(x, y + 41, 76, 32), 14, ink);
                 canvas.label(std::format(L"Depth strength   {}%", prism.strength), rect(x, y + 82, column, 27), 14, ink);
                 const auto detail = prism_depth_running ? L"Generating a depth map…" :
                     prism.depth_map.empty() ? L"Generate or import a depth map." : prism.depth_map.filename().native();
-                canvas.label(detail, rect(x2, y + 41, column, 36), 14, dim);
-            } else canvas.label(L"Apply a photo to use 3D depth.", rect(x, y, w, 36), 14, dim);
+                canvas.label(depth_ready ? detail : setup, rect(x2, y + 41, column, 36), 14, dim);
+            } else {
+                canvas.label(depth_ready ? L"AI depth installed" : setup, rect(x + 162, y, w - 162, 36), 14, ink);
+                canvas.label(L"Apply a photo to generate or import a depth map.", rect(x, y + 41, w, 36), 14, dim);
+            }
         }
         return;
     }

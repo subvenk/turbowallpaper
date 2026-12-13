@@ -72,11 +72,12 @@ and motion. **Compare** shows the original while held. Use **Save for
 wallpaper** to keep a combination for one library entry.
 
 Use **Choose media** to select an MP4 or a JPEG, PNG, BMP, or TIFF photo.
-For a photo, open **3D Depth** and import a grayscale PNG matching the
-photo's aspect ratio. Lighter values move more with the camera. Enable
-**Effects** and **Depth motion**, then choose **Cinematic drift**. The map
-also supports inverted depth and subtle background blur. The optional depth
-worker estimates a map once and caches it locally.
+Open **Effects → 3D Depth → Install AI depth** for an optional 155 MiB
+download. Apply a photo and select **Generate depth**. Your photo stays
+local and the generated map is cached. You can also use **Import map**
+with a grayscale PNG matching the photo's aspect ratio, without installing AI.
+Enable **GPU effects** and **3D depth**, then choose **Cinematic drift**.
+Lighter areas move more with the camera. Try inverted depth or background blur.
 [Automatic depth setup](docs/Prism-depth.md)
 
 The **Built-in** library filter includes six 1440p scenes with depth already

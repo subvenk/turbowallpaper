@@ -1,4 +1,6 @@
 #include "gui.hpp"
+#include "depth_installer.hpp"
+#include "settings.hpp"
 #include "overlay.hpp"
 #include <commdlg.h>
 #include "gui_canvas.hpp"
@@ -1286,6 +1288,9 @@ struct Gui::Impl {
         }
         case WM_COMMAND: on_command(LOWORD(wparam), HIWORD(wparam)); return 0;
         case WM_DROPFILES: drop_clip(reinterpret_cast<HDROP>(wparam)); return 0;
+        case WM_TIMER:
+            if (wparam == depth_install_timer) { poll_depth_install(); return 0; }
+            break;
         case WM_CLOSE: ShowWindow(window, SW_HIDE); return 0;
         case tray_message:
             switch (LOWORD(lparam)) {
