@@ -17,12 +17,15 @@ function Invoke-Cli([int] $ExpectedCode, [string[]] $Arguments) {
 }
 
 $help = Invoke-Cli 0 @('--help')
-if ($help -notmatch 'set <clip\.mp4>' -or $help -notmatch 'status \[--json\]' -or
+if ($help -notmatch 'set <media>' -or $help -notmatch 'status \[--json\]' -or
     $help -notmatch 'play-during-fullscreen on\|off') {
     throw "Expected usage for set, status, and the fullscreen preference."
 }
 
 $null = Invoke-Cli 2 @('unknown')
+$null = Invoke-Cli 2 @('effects', 'fps', '240')
+$null = Invoke-Cli 2 @('particles', 'style', 'invalid')
+$null = Invoke-Cli 2 @('depth', 'strength', '-1')
 $null = Invoke-Cli 2 @('set')
 $null = Invoke-Cli 2 @('set', '--display')
 $null = Invoke-Cli 2 @('set', 'clip.mp4', '--display')

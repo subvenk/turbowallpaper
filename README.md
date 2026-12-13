@@ -65,6 +65,40 @@ reconnects capture. Muted, exclusive or protected playback may produce no
 visuals. During silence the overlay fades away. Pausing or stopping releases
 the capture stream.
 
+## Prism effects
+
+In development for v0.4.0. Open **Effects** to adjust color, bloom, weather,
+and motion. **Compare** shows the original while held. Use **Save for
+wallpaper** to keep a combination for one library entry.
+
+Use **Choose media** to select an MP4 or a JPEG, PNG, BMP, or TIFF photo.
+For a photo, open **3D Depth** and import a grayscale PNG matching the
+photo's aspect ratio. Lighter values move more with the camera. Enable
+**Effects** and **Depth motion**, then choose **Cinematic drift**. The map
+also supports inverted depth and subtle background blur. The optional depth
+worker estimates a map once and caches it locally.
+[Automatic depth setup](docs/Prism-depth.md)
+
+The **Built-in** library filter includes six 1440p scenes with depth already
+authored. Apply Bayside, Ronin, Event Horizon, Silent Summit, Neon District,
+or Emberfall to try depth without installing the optional worker.
+
+~~~powershell
+turbowallpaper set "C:\Wallpapers\Mountains.jpg"
+turbowallpaper depth import "C:\Wallpapers\Mountains-depth.png"
+turbowallpaper depth on
+turbowallpaper effects on
+turbowallpaper camera mode cinematic
+turbowallpaper preset apply "Frozen Night"
+turbowallpaper effects save
+turbowallpaper effects status --json
+~~~
+
+Photo wallpapers render once when still. Overlay effects share the
+selected display's GPU and run at 30 FPS by default. Video grading and bloom
+use a separate GPU presentation path. If it fails, TurboWallpaper can use
+the ordinary video path and report which effects are unavailable.
+
 ## Demos
 
 Spectrum and waveform with sample artwork and simulated meter data.
@@ -90,7 +124,7 @@ or colors look wrong, stop the wallpaper and try an SDR H.264 clip.
    The installer is unsigned, so Windows may display a publisher warning.
 2. Pick a **Display** and a sizing mode. **Fill** crops the video to cover the
    screen. **Fit** keeps the entire frame in view.
-3. Select **Choose video** and open a local MP4, or drop the file into the window.
+3. Select **Choose media** in Prism (**Choose video** in v0.3.0), or drop a supported file into the window.
    Playback starts automatically.
 
 To change the monitor or sizing after selecting a clip, select **Apply display

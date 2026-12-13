@@ -1,7 +1,10 @@
 #include "analysis.hpp"
 #include "native.hpp"
+#include "photo.hpp"
 
 #include <mfapi.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 #include <fstream>
 #include <iostream>
 #include <vector>
@@ -44,6 +47,65 @@ void cache_tests(const fs::path& dir) {
     expect(fs::exists(dir/L"unrelated.jpg"), "Leave other files untouched");
 }
 
+void photo_tests(const fs::path& dir) {
+    using Microsoft::WRL::ComPtr;
+    using turbo::check;
+    const auto path = dir / L"\u5c71.TIFF";
+    expect(turbo::supported_wallpaper(path) && turbo::is_photo(path), "TIFF should import case insensitively");
+    expect(!turbo::supported_wallpaper(dir / L"unrelated.txt"), "Other file types should be ignored");
+    ComPtr<IWICImagingFactory> factory;
+    check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)),
+          "Open WIC for photo test");
+    {
+        ComPtr<IWICStream> stream;
+        check(factory->CreateStream(&stream), "Create fixture stream");
+        check(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE), "Open photo fixture");
+        ComPtr<IWICBitmapEncoder> encoder;
+        check(factory->CreateEncoder(GUID_ContainerFormatTiff, nullptr, &encoder), "Create TIFF fixture encoder");
+        check(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache), "Initialize TIFF fixture encoder");
+        ComPtr<IWICBitmapFrameEncode> frame;
+        check(encoder->CreateNewFrame(&frame, nullptr), "Create TIFF fixture frame");
+        check(frame->Initialize(nullptr), "Initialize TIFF fixture frame");
+        check(frame->SetSize(32, 16), "Set photo fixture size");
+        auto format = GUID_WICPixelFormat24bppBGR;
+        check(frame->SetPixelFormat(&format), "Set photo fixture color format");
+        expect(format == GUID_WICPixelFormat24bppBGR, "Expected BGR fixture format");
+        ComPtr<IWICMetadataQueryWriter> metadata;
+        check(frame->GetMetadataQueryWriter(&metadata), "Open fixture metadata");
+        PROPVARIANT orientation{};
+        orientation.vt = VT_UI2;
+        orientation.uiVal = 6;
+        check(metadata->SetMetadataByName(L"/ifd/{ushort=274}", &orientation), "Store EXIF orientation");
+        std::array<BYTE, 32 * 16 * 3> bgr{};
+        for (size_t i = 0; i < bgr.size(); i += 3) {
+            bgr[i + 1] = 80;
+            bgr[i + (i / 3 < 32 * 8 ? 0 : 2)] = 255;
+        }
+        check(frame->WritePixels(16, 32 * 3, static_cast<UINT>(bgr.size()), bgr.data()), "Write fixture pixels");
+        check(frame->Commit(), "Commit fixture frame");
+        check(encoder->Commit(), "Commit photo fixture");
+    }
+    const auto photo = turbo::decode_photo(path, 16);
+    expect(photo.width == 8 && photo.height == 16, "Decode bounds must account for EXIF orientation");
+    expect(photo.source_width == 16 && photo.source_height == 32, "Show oriented source dimensions");
+    expect(photo.pixels.size() == 8 * 16 * 4 && photo.pixels[3] == 255 &&
+           photo.pixels[2] == 255 && photo.pixels[4 * 7] == 255, "Rotate and decode to opaque BGRA");
+
+    turbo::LibraryItem item;
+    item.id = 3;
+    item.clip = path;
+    turbo::analyze(item, dir, {});
+    expect(item.width == 16 && item.height == 32 && item.codec == L"TIFF" && !item.fps && !item.duration,
+           "Catalog metadata should describe a still image");
+    expect(fs::file_size(item.thumbnail) > 100 && item.palette.front() != 0, "Generate photo thumbnail and palette");
+    item = {};
+    item.clip = dir / L"broken.png";
+    std::ofstream(item.clip) << "not an image";
+    bool rejected{};
+    try { turbo::analyze(item, dir, {}); } catch (const std::exception&) { rejected = true; }
+    expect(rejected && item.thumbnail.empty(), "Corrupt photos should not produce previews");
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -59,6 +121,7 @@ int wmain(int argc, wchar_t** argv) {
         turbo::check(CoInitializeEx(nullptr, COINIT_MULTITHREADED), "Initialize COM");
         turbo::check(MFStartup(MF_VERSION), "Initialize Media Foundation");
         struct Stop { ~Stop() { MFShutdown(); CoUninitialize(); } } stop;
+        photo_tests(dir);
         turbo::LibraryItem item;
         item.clip = dir/L"bad.mp4";
         std::ofstream(item.clip) << "broken";
@@ -72,7 +135,8 @@ int wmain(int argc, wchar_t** argv) {
             item.id = 10+i;
             try {
                 turbo::analyze(item, dir, {});
-                expect(item.width && item.height && item.duration > 0 && fs::file_size(item.thumbnail) > 100,
+                expect(item.width && item.height && (turbo::is_photo(item.clip) || item.duration > 0) &&
+                       fs::file_size(item.thumbnail) > 100,
                        "Expected a non-empty preview and usable metadata");
                 std::cout << turbo::utf8(item.codec) << " " << item.width << "x" << item.height << " "
                           << item.duration << "s " << item.fps << " fps";

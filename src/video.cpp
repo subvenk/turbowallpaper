@@ -2,6 +2,9 @@
 #include "video_layout.hpp"
 #include "native.hpp"
 #include "overlay.hpp"
+#include "photo.hpp"
+#include "prism_surface.hpp"
+#include "prism_particles.hpp"
 
 #include <d3d10_1.h>
 #include <d3d11.h>
@@ -15,6 +18,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <future>
 
 namespace turbo {
 namespace {
@@ -135,19 +140,39 @@ struct Video::Impl {
     ComPtr<IUnknown> surface;
     ComPtr<IDCompositionTarget> preview;
     HomePreview mirrored{};
+    ComPtr<IUnknown> preview_particles;
     std::unique_ptr<Overlay> overlay;
+    std::unique_ptr<ParticleLayer> particles;
+    std::unique_ptr<PrismSurface> prism;
+    std::future<Photo> photo_open;
+    std::filesystem::path pending_depth;
+    unsigned image_width{}, image_height{};
+    uint64_t presented{};
+    bool frame_server{};
     bool playing{true};
     bool visible{};
 };
 
-Video::Video(const std::filesystem::path& path, const Display& display, Fit fit)
+Video::Video(const std::filesystem::path& path, const Display& display, Fit fit, bool processed)
     : impl_(std::make_unique<Impl>(display, fit)) {
     auto& video = *impl_;
     const auto adapter = display_adapter(display.device);
     constexpr UINT device_flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
     check(D3D11CreateDevice(adapter.Get(), adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
                            nullptr, device_flags, nullptr, 0, D3D11_SDK_VERSION, &video.graphics, nullptr, nullptr),
-          "Create the Direct3D video device");
+          "Create the Direct3D wallpaper device");
+
+    if (turbo::is_photo(path)) {
+        video.prism = std::make_unique<PrismSurface>(video.graphics.Get());
+        video.photo_open = std::async(std::launch::async, [path] {
+            check(CoInitializeEx(nullptr, COINIT_MULTITHREADED), "Initialize photo decoding");
+            struct ComScope { ~ComScope() { CoUninitialize(); } } scope;
+            return decode_photo(path);
+        });
+        return;
+    }
+    video.frame_server = processed;
+    if (processed) video.prism = std::make_unique<PrismSurface>(video.graphics.Get());
 
     ComPtr<ID3D10Multithread> multithread;
     check(video.graphics.As(&multithread), "Enable graphics access from the media engine");
@@ -161,12 +186,16 @@ Video::Video(const std::filesystem::path& path, const Display& display, Fit fit)
     check(MFCreateAttributes(&attributes, 2), "Create media engine attributes");
     check(attributes->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, video.events.Get()), "Set media callback");
     check(attributes->SetUnknown(MF_MEDIA_ENGINE_DXGI_MANAGER, video.manager.Get()), "Enable GPU video processing");
+    if (processed)
+        check(attributes->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM),
+              "Select GPU frame output");
     ComPtr<IMFMediaEngineClassFactory> factory;
     check(CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)),
           "Open Windows Media Foundation");
     check(factory->CreateInstance(MF_MEDIA_ENGINE_FORCEMUTE, attributes.Get(), &video.engine), "Create media engine");
     check(video.engine.As(&video.extended), "Get windowless media engine controls");
-    check(video.extended->EnableWindowlessSwapchainMode(TRUE), "Enable windowless video presentation");
+    if (!processed)
+        check(video.extended->EnableWindowlessSwapchainMode(TRUE), "Enable windowless video presentation");
     check(MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE,
                        path.c_str(), &video.stream), "Open the local MP4");
     // The byte stream supplies the file data. A simple URL supplies the container hint to Media Foundation.
@@ -184,19 +213,35 @@ bool Video::prepare() {
     auto& video = *impl_;
     check_error();
     if (video.surface) return true;
-    if (!video.events->loaded) return false;
-    if (!video.engine->HasVideo()) throw std::runtime_error("The selected MP4 has no video track.");
+    if (video.photo_open.valid()) {
+        if (video.photo_open.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) return false;
+        const auto photo = video.photo_open.get();
+        video.prism->photo(photo);
+        video.image_width = photo.source_width;
+        video.image_height = photo.source_height;
+        if (!video.pending_depth.empty()) {
+            try { depth_map(video.pending_depth); }
+            catch (...) { video.prism->discard_depth(); }
+            video.pending_depth.clear();
+        }
+    }
+    if (video.events && !video.events->loaded) return false;
+    if (video.engine && !video.engine->HasVideo()) throw std::runtime_error("The selected MP4 has no video track.");
 
     layout(video.display, video.fit);
     HANDLE swap_chain{};
-    if (FAILED(video.extended->GetVideoSwapchainHandle(&swap_chain)) || !swap_chain) return false;
+    if (!video.prism && (FAILED(video.extended->GetVideoSwapchainHandle(&swap_chain)) || !swap_chain)) return false;
+    if (video.prism && !render()) return false;
     ComPtr<IDXGIDevice> dxgi;
     check(video.graphics.As(&dxgi), "Get the compositing device");
     check(DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&video.compositor)), "Start DirectComposition");
     check(video.compositor->CreateTargetForHwnd(video.window.hwnd(), TRUE, &video.target), "Bind the wallpaper surface");
     check(video.compositor->CreateVisual(&video.root), "Create wallpaper composition");
     check(video.compositor->CreateVisual(&video.visual), "Create video composition");
-    check(video.compositor->CreateSurfaceFromHandle(swap_chain, &video.surface), "Use Media Foundation's swap chain");
+    if (video.prism)
+        check(video.prism->surface()->QueryInterface(IID_PPV_ARGS(&video.surface)), "Use the GPU wallpaper swap chain");
+    else
+        check(video.compositor->CreateSurfaceFromHandle(swap_chain, &video.surface), "Use Media Foundation's swap chain");
     check(video.visual->SetContent(video.surface.Get()), "Set video content");
     check(video.root->AddVisual(video.visual.Get(), TRUE, nullptr), "Add the video to the wallpaper");
     check(video.target->SetRoot(video.root.Get()), "Set wallpaper composition");
@@ -210,7 +255,7 @@ bool Video::valid() const {
 }
 
 void Video::check_error() const {
-    check(impl_->events->error, "Windows could not decode the MP4 video");
+    if (impl_->events) check(impl_->events->error, "Windows could not decode the MP4 video");
     check(impl_->graphics->GetDeviceRemovedReason(), "The graphics device was reset");
 }
 
@@ -220,6 +265,11 @@ void Video::layout(const Display& display, Fit fit) {
     video.display = display;
     video.fit = fit;
     video.window.resize(display);
+    if (video.prism) {
+        video.prism->resize(display.bounds.right - display.bounds.left, display.bounds.bottom - display.bounds.top);
+        if (is_photo() && video.surface) render();
+        return;
+    }
     if (!video.events->loaded) return;
 
     DWORD width{}, height{}, aspect_x{}, aspect_y{};
@@ -247,11 +297,13 @@ void Video::mirror(const HomePreview& view) noexcept {
         if (v.preview) {
             v.preview->SetRoot(nullptr);
             v.preview.Reset();
+            v.preview_particles.Reset();
             v.compositor->Commit();
         }
         return;
     }
-    if (v.mirrored.window == view.window && EqualRect(&v.mirrored.bounds, &r) &&
+    const auto particles = v.particles ? v.particles->surface() : nullptr;
+    if (v.preview_particles.Get() == particles && v.mirrored.window == view.window && EqualRect(&v.mirrored.bounds, &r) &&
         v.mirrored.radius == view.radius) return;
     v.mirrored = view;
     try {
@@ -285,19 +337,32 @@ void Video::mirror(const HomePreview& view) noexcept {
         clip->SetBottomRightRadiusY(radius);
         check(container->SetClip(clip.Get()), "Clip preview");
         check(container->AddVisual(image.Get(), TRUE, nullptr), "Add preview");
+        if (particles) {
+            ComPtr<IDCompositionVisual> overlay;
+            check(v.compositor->CreateVisual(&overlay), "Create effect preview");
+            const D2D_MATRIX_3X2_F overlay_transform{scale * sw / std::ceil(sw/2), 0, 0,
+                scale * sh / std::ceil(sh/2), transform._31, transform._32};
+            check(overlay->SetTransform(overlay_transform), "Scale effect preview");
+            check(overlay->SetContent(particles), "Share the effects surface");
+            check(container->AddVisual(overlay.Get(), TRUE, image.Get()), "Add effect preview");
+        }
+        v.preview_particles = particles;
         check(v.preview->SetRoot(container.Get()), "Show preview");
         check(v.compositor->Commit(), "Commit preview");
     } catch (...) {
         // A preview failure must never interrupt the desktop or start a decoder.
         v.preview.Reset();
+        v.preview_particles.Reset();
         v.compositor->Commit();
     }
 }
 
 void Video::play() {
     auto& video = *impl_;
-    if (!video.playing) check(video.engine->Play(), "Resume the wallpaper");
+    const bool resume_photo = !video.playing && is_photo();
+    if (!video.playing && video.engine) check(video.engine->Play(), "Resume the wallpaper");
     video.playing = true;
+    if (resume_photo) render();
     if (!video.visible) video.window.show(true);
     video.visible = true;
 }
@@ -306,9 +371,10 @@ void Video::pause() {
     auto& video = *impl_;
     if (video.visible) video.window.show(false);
     video.visible = false;
-    if (video.playing) check(video.engine->Pause(), "Pause the wallpaper");
+    if (video.playing && video.engine) check(video.engine->Pause(), "Pause the wallpaper");
     video.playing = false;
     clear_visualizer();
+    clear_particles();
 }
 
 bool Video::visualize(const VisualSettings& settings, const AudioFrame& frame, float alpha, const Palette& colors) {
@@ -337,12 +403,103 @@ void Video::clear_visualizer() noexcept {
 }
 
 FrameCounts Video::frames() const {
+    if (impl_->prism) {
+        return {impl_->presented, impl_->engine ?
+            frame_count(impl_->extended.Get(), MF_MEDIA_ENGINE_STATISTIC_FRAMES_DROPPED) : std::nullopt};
+    }
     return {frame_count(impl_->extended.Get(), MF_MEDIA_ENGINE_STATISTIC_FRAMES_RENDERED),
             frame_count(impl_->extended.Get(), MF_MEDIA_ENGINE_STATISTIC_FRAMES_DROPPED)};
 }
 
 double Video::position() const {
-    return impl_->engine->GetCurrentTime();
+    return impl_->engine ? impl_->engine->GetCurrentTime() : 0;
+}
+
+bool Video::is_photo() const noexcept { return !impl_->engine; }
+bool Video::processed() const noexcept { return impl_->frame_server; }
+
+void Video::grade(const GradeSettings& settings, const std::filesystem::path& lut) {
+    if (impl_->prism) impl_->prism->grade(settings, lut);
+}
+
+void Video::seek(double seconds) {
+    if (impl_->engine && seconds > 0)
+        check(impl_->engine->SetCurrentTime(seconds), "Restore video position");
+}
+
+bool Video::particles(const ParticleSettings& settings, double elapsed, float bass, float fog) {
+    auto& v = *impl_;
+    if (!v.visible || !v.playing) return false;
+    if (!v.particles)
+        v.particles = std::make_unique<ParticleLayer>(v.graphics.Get(), v.compositor.Get(), v.visual.Get());
+    const auto presented = v.particles->present(v.display.bounds.right-v.display.bounds.left,
+                                v.display.bounds.bottom-v.display.bounds.top, settings, elapsed, bass, fog);
+    if (v.preview && v.preview_particles.Get() != v.particles->surface()) mirror(v.mirrored);
+    return presented;
+}
+
+void Video::clear_particles() noexcept {
+    auto& v = *impl_;
+    v.particles.reset();
+    if (v.preview_particles) mirror(v.mirrored);
+}
+
+void Video::depth_map(const std::filesystem::path& path) {
+    if (!is_photo()) throw std::runtime_error("Depth maps require a still image.");
+    if (impl_->photo_open.valid()) {
+        impl_->pending_depth = path;
+        return;
+    }
+    if (path.empty()) {
+        impl_->prism->discard_depth();
+        return;
+    }
+    const auto map = decode_photo(path, 1024);
+    if (map.format != L"PNG") throw std::runtime_error("Choose a grayscale PNG depth map.");
+    for (size_t i = 0; i < map.pixels.size(); i += 4)
+        if (map.pixels[i] != map.pixels[i+1] || map.pixels[i] != map.pixels[i+2])
+            throw std::runtime_error("The depth map must be grayscale.");
+    const auto ratio = (double(map.source_width) * impl_->image_height) /
+                       (double(map.source_height) * impl_->image_width);
+    if (ratio < 0.995 || ratio > 1.005)
+        throw std::runtime_error("The depth map must match the photo's aspect ratio.");
+    impl_->prism->depth(map);
+}
+
+bool Video::render(float x, float y, float strength, bool invert, float zoom, float focus) {
+    auto& v = *impl_;
+    if (!v.prism || !v.playing) return false;
+    if (v.frame_server) {
+        LONGLONG pts{};
+        const auto ready = v.engine->OnVideoStreamTick(&pts);
+        check(ready, "Check for a video frame");
+        if (ready != S_OK) return false;
+        v.prism->frame_input();
+        const RECT target{0, 0, v.display.bounds.right - v.display.bounds.left,
+                                v.display.bounds.bottom - v.display.bounds.top};
+        const MFARGB black{0, 0, 0, 255};
+        DWORD w{}, h{}, ax{}, ay{};
+        check(v.engine->GetNativeVideoSize(&w, &h), "Read video size");
+        v.engine->GetVideoAspectRatio(&ax, &ay);
+        const float aspect = ax && ay ? float(ax) / ay : float(w) / h;
+        const float screen = float(target.right) / target.bottom;
+        auto dest = target;
+        if (v.fit == Fit::contain) {
+            if (aspect > screen) {
+                dest.top = (target.bottom - LONG(target.right / aspect)) / 2;
+                dest.bottom -= dest.top;
+            } else {
+                dest.left = (target.right - LONG(target.bottom * aspect)) / 2;
+                dest.right -= dest.left;
+            }
+        }
+        const auto crop = source_crop(aspect, screen, v.fit);
+        const MFVideoNormalizedRect source{crop.left, crop.top, crop.right, crop.bottom};
+        check(v.engine->TransferVideoFrame(v.prism->frame_target(), &source, &dest, &black), "Transfer a GPU video frame");
+    }
+    const bool presented = v.prism->draw(v.frame_server ? Fit::fill : v.fit, x, y, strength, invert, zoom, focus);
+    if (presented) ++v.presented;
+    return presented;
 }
 
 } // namespace turbo

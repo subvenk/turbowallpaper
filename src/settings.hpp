@@ -13,6 +13,7 @@ struct Settings {
 };
 
 std::filesystem::path settings_path();
+std::filesystem::path test_profile_path();
 Settings load_settings(const std::filesystem::path& path);
 void save_settings(const std::filesystem::path& path, const Settings& settings);
 

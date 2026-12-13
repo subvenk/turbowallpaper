@@ -15,7 +15,7 @@ namespace turbo {
 enum class Command : unsigned {
     status, monitors, set, pause, resume, stop, gui, startup, exit, play_during_fullscreen,
     library_add, library_list, library_apply, library_favorite, library_remove, library_locate, library_cancel,
-    palette, palette_refresh, visualizer
+    palette, palette_refresh, visualizer, prism
 };
 enum class Playback : unsigned { stopped, loading, playing, paused, suspended, error };
 enum class Result : unsigned { success, invalid, unavailable, failed };
@@ -61,6 +61,10 @@ struct Response {
     bool overridden{}, rendering{};
     uint64_t visual_frames{};
     unsigned packet_age_us{};
+    std::wstring prism_state, prism_error, prism_path, prism_message;
+    bool prism_overridden{};
+    bool prism_depth_running{};
+    uint64_t prism_frames{};
 };
 
 // The CLI calls this only after parsing. A transport failure is returned as unavailable.

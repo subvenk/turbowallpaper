@@ -3,6 +3,9 @@
 #include <commdlg.h>
 #include "gui_canvas.hpp"
 #include "native.hpp"
+#include "photo.hpp"
+#include "prism_presets.hpp"
+#include "prism_settings.hpp"
 #include "resource.h"
 
 #include <commctrl.h>
@@ -18,7 +21,9 @@
 #include <cmath>
 #include <format>
 #include <iterator>
+#include <sstream>
 #include <utility>
+#include <variant>
 
 namespace turbo {
 namespace {
@@ -27,7 +32,7 @@ enum : UINT {
     choose_id = 100, display_id, fit_id, apply_id, toggle_id, stop_id, startup_id,
     tray_open_id, tray_exit_id, fullscreen_id, favorite_id, palette_id,
     import_files_id, import_folder_id, search_id, sort_id, previous_id, next_id, cancel_id, library_link_id,
-    home_id = 200, library_id, favorites_id, visual_id, displays_id, settings_id, nav_end, card_id = 300
+    home_id = 200, library_id, favorites_id, prism_id, visual_id, displays_id, settings_id, nav_end, card_id = 300
 };
 
 using skyline::Box;
@@ -41,6 +46,7 @@ constexpr Page pages[] = {
     {L"Home", L"\uE80F"},
     {L"Library", L"\uE8F1"},
     {L"Favorites", L"\uEB51"},
+    {L"Effects", L"\uE790"},
     {L"Visualizer", L"\uE9D9"},
     {L"Displays", L"\uE7F4"},
     {L"Settings", L"\uE713"}
@@ -50,7 +56,8 @@ constexpr int max_cards = 24;
 
 std::wstring metadata(const LibraryItem& item) {
     if (!item.error.empty()) return item.error;
-    if (!item.width) return item.id ? L"Reading video details\u2026" : L"Choose a local video or drop an MP4 here.";
+    if (!item.width) return item.id ? L"Reading wallpaper details\u2026" : L"Choose or drop a local wallpaper.";
+    if (!item.fps) return std::format(L"{} \u00d7 {}  \u00b7  {}", item.width, item.height, item.codec);
     const int seconds = static_cast<int>(std::round(item.duration));
     return std::format(L"{} \u00D7 {}   \u00B7   {:.0f} FPS   \u00B7   {}   \u00B7   {}:{:02}",
                        item.width, item.height, item.fps, item.codec, seconds / 60, seconds % 60);
@@ -143,13 +150,14 @@ struct Gui::Impl {
 
     void sync_home() const {
         if (!mirror) return;
-        if (page != home_id || high_contrast || !window || !IsWindowVisible(window) ||
+        if ((page != home_id && page != prism_id) || high_contrast || !window || !IsWindowVisible(window) ||
             IsIconic(window) || GetForegroundWindow() != window) {
             mirror({});
             return;
         }
         // Leave the compact palette below the image instead of covering it.
-        const int bottom = 66 + hero - (body < 600 && current.width ? 34 : 0);
+        const int bottom = page == prism_id ? prism_top() - 52
+            : 66 + hero - (body < 600 && current.width ? 34 : 0);
         mirror({window, {px(left), px(66), px(left + body), px(bottom)}, px(14)});
     }
 
@@ -220,7 +228,7 @@ struct Gui::Impl {
             nav[i] = child(L"BUTTON", pages[i].title, WS_TABSTOP, home_id + i);
         clip = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
         reason = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
-        choose = child(L"BUTTON", L"&Choose video", WS_TABSTOP, choose_id);
+        choose = child(L"BUTTON", L"&Choose media", WS_TABSTOP, choose_id);
         toggle = child(L"BUTTON", L"&Pause", WS_TABSTOP, toggle_id);
         stop = child(L"BUTTON", L"S&top", WS_TABSTOP, stop_id);
         favorite = child(L"BUTTON", L"&Favorite", WS_TABSTOP, favorite_id);
@@ -265,6 +273,7 @@ struct Gui::Impl {
         startup = child(L"BUTTON", L"&Launch at sign-in", WS_TABSTOP | BS_AUTOCHECKBOX, startup_id);
         palette_refresh = child(L"BUTTON", L"Refresh &palette", WS_TABSTOP, palette_id);
         initialize_visual();
+        initialize_prism();
         error_label = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
         DragAcceptFiles(window, TRUE);
         update_theme();
@@ -320,7 +329,8 @@ struct Gui::Impl {
             if (title_font) DeleteObject(title_font);
             title_font = new_title_font;
         }
-        for (const HWND combo : {display_select, fit_select, sort, style_combo, color_combo, fps_combo, bands_combo, position_combo}) {
+        for (const HWND combo : {display_select, fit_select, sort, style_combo, color_combo, fps_combo, bands_combo,
+                                 position_combo, prism_style, prism_camera, prism_rate, prism_presets_combo}) {
             SendMessageW(combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), px(31));
             SendMessageW(combo, CB_SETITEMHEIGHT, 0, px(29));
         }
@@ -340,6 +350,7 @@ struct Gui::Impl {
     int capacity() const { return in_library() ? columns * rows : columns; }
 
 #include "gui_visual.inc"
+#include "gui_prism.inc"
 
     void position_cards() {
         const bool grid = in_library();
@@ -378,7 +389,7 @@ struct Gui::Impl {
         rows = std::clamp((height - 227) / 155, 1, 6);
         hero = std::max(92, height - 309 - std::clamp(height / 5, 76, 182));
         for (int i = 0; i < static_cast<int>(nav.size()); ++i)
-            place(nav[i], 12, 115 + (height < 548 ? 40 : 50) * i, rail - 24, height < 548 ? 37 : 44);
+            place(nav[i], 12, 115 + (height < 548 ? 34 : 50) * i, rail - 24, height < 548 ? 31 : 44);
         const bool home = page == home_id;
         const int y = hero + 84;
         place(clip, left, y, body - (body < 600 ? 0 : 150), 30, home);
@@ -401,6 +412,7 @@ struct Gui::Impl {
         place(startup, left + 20, 166, body - 40, 44, preferences);
         place(palette_refresh, left + 20, 295, 164, 38, preferences);
         layout_visual();
+        layout_prism();
         place(error_label, left, height - 59, body, 20);
         if (capacity() != old_capacity && IsWindowVisible(window)) {
             offset -= offset % capacity();
@@ -467,6 +479,8 @@ struct Gui::Impl {
             auto count = total ? std::format(L"{}\u2013{} of {}", offset + 1, offset + items.size(), total) : L"0 videos";
             if (total && w >= 575) count += L"     \u00B7     Double-click to apply, right-click for options";
             canvas.label(count, rect(x, h - 99, w - 184, 33), 13, dim);
+        } else if (page == prism_id) {
+            paint_prism(card, ink, dim);
         } else if (page == visual_id) {
             paint_visual(ink, dim);
         } else if (page == displays_id) {
@@ -523,6 +537,8 @@ struct Gui::Impl {
         const bool checked = (state & BST_CHECKED) != 0;
         const bool nav_button = id >= home_id && id < nav_end;
         const bool checkbox = control == fullscreen || control == startup || control == pulse || control == power;
+        const bool prism_switch = control == prism_power || control == prism_bloom || control == prism_particles ||
+                                  control == prism_depth || control == prism_reactive || control == prism_invert;
         const bool thumbnail = id >= card_id && id - card_id < items.size();
         const float w = static_cast<float>(item.rc.right - item.rc.left) * 96.f / dpi;
         const float h = static_cast<float>(item.rc.bottom - item.rc.top) * 96.f / dpi;
@@ -563,12 +579,19 @@ struct Gui::Impl {
             if (info > 31)
                 canvas.label(metadata(entry), rect(11, h - 24, w - 22, 19), 12, entry.error.empty() ? secondary_text : error_color);
         } else {
-            const bool primary = enabled && (control == choose || control == apply || id == tab || (control == import_files && in_library()));
+            const bool primary = enabled && (control == choose || control == apply || id == tab ||
+                                 (control == import_files && in_library()) ||
+                                 (page == prism_id && id == prism_tab));
             const COLORREF fill = primary ? pressed ? blue_pressed : hovered ? blue_hover : blue
                                           : pressed ? panel : hovered ? border : field;
             const COLORREF ink = !enabled ? disabled_text : primary ? background : text_color;
             canvas.box(rect(1, 1, w - 2, h - 2), fill, 8);
             if (!primary) canvas.outline(rect(1, 1, w - 2, h - 2), border, 8);
+            if (prism_switch) {
+                canvas.box(rect(9, h / 2 - 6, 12, 12), checked ? blue : panel, 3);
+                canvas.outline(rect(9, h / 2 - 6, 12, 12), checked ? blue_hover : secondary_text, 3);
+                if (checked) canvas.glyph(L"\uE73E", rect(9, h / 2 - 6, 12, 12), 10, background);
+            }
             const wchar_t* icon = control == choose ? L"\uE8B7" : control == stop ? L"\uE71A"
                 : control == toggle ? will_pause() ? L"\uE769" : L"\uE768"
                 : control == favorite ? current.favorite ? L"\uEB52" : L"\uEB51" : nullptr;
@@ -578,7 +601,8 @@ struct Gui::Impl {
             }
             const bool show_icon = icon && w >= 108;
             if (show_icon) canvas.glyph(icon, rect(9, 0, 20, h), 14, ink);
-            canvas.label(label, rect(show_icon ? 29.f : 6.f, 0, w - (show_icon ? 38.f : 12.f), h),
+            const float inset = prism_switch || show_icon ? 29.f : 6.f;
+            canvas.label(label, rect(inset, 0, w - inset - 6, h),
                          14, ink, true, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
         if (GetFocus() == control) canvas.outline(rect(3, 3, w - 6, h - 6), text_color, 6, 2);
@@ -634,7 +658,7 @@ struct Gui::Impl {
         GetClientRect(combo, &box);
         const bool enabled = IsWindowEnabled(combo) != FALSE;
         const bool focused = GetFocus() == combo || SendMessageW(combo, CB_GETDROPPEDSTATE, 0, 0);
-        FillRect(dc, &box, (combo == sort || page == visual_id) ? background_brush : panel_brush);
+        FillRect(dc, &box, (combo == sort || page == visual_id || page == prism_id) ? background_brush : panel_brush);
         rounded_box(dc, box, field, focused ? focus_color : border, px(9));
         RECT text_rect{box.left + px(12), box.top, box.right - px(29), box.bottom};
         draw_combo_text(dc, combo, text_rect, SendMessageW(combo, CB_GETCURSEL, 0, 0),
@@ -783,8 +807,10 @@ struct Gui::Impl {
             if (response.status.playback != Playback::playing) fade = 0;
             InvalidateRect(preview, nullptr, FALSE);
         }
+        if (status.clip != response.status.clip) clear_prism_history();
         sync(response);
         sync_visual(response);
+        sync_prism(response);
         const auto old_choice = selected_display();
         const bool monitors_changed = !same_displays(monitors, response.displays);
         std::wstring draft_id;
@@ -793,7 +819,9 @@ struct Gui::Impl {
             if (selected != monitors.end()) draft_id = selected->id;
         }
         if (status.clip != response.status.clip && response.status.playback != Playback::loading) action_error.clear();
+        const bool media_type_changed = is_photo(status.clip) != is_photo(response.status.clip);
         status = response.status;
+        if (page == prism_id && media_type_changed) layout_prism();
         if (monitors_changed) {
             monitors = response.displays;
             SendMessageW(display_select, CB_RESETCONTENT, 0, 0);
@@ -832,8 +860,10 @@ struct Gui::Impl {
         set_text(clip, status.clip.empty() ? L"No video selected" : status.clip.filename().native());
         set_text(toggle, will_pause() ? L"&Pause" : L"&Resume");
         set_text(error_label, !action_error.empty() ? action_error : !status.last_error.empty() ? status.last_error :
+                              page == prism_id && !prism_error.empty() ? prism_error :
                               !visual_error.empty() ? visual_error : library_error);
         EnableWindow(scope, current.id != 0 && !loading());
+        update_prism();
         set_text(favorite, current.favorite ? L"Un&favorite" : L"&Favorite");
         EnableWindow(favorite, current.id != 0 && !loading());
         EnableWindow(palette_refresh, current.id != 0 && !loading());
@@ -891,10 +921,14 @@ struct Gui::Impl {
         ComPtr<IFileOpenDialog> dialog;
         check(CoCreateInstance(__uuidof(FileOpenDialog), nullptr, CLSCTX_INPROC_SERVER,
                                IID_PPV_ARGS(&dialog)), "Open file picker");
-        constexpr COMDLG_FILTERSPEC types[] = {{L"MP4 video", L"*.mp4"}};
+        constexpr COMDLG_FILTERSPEC types[] = {
+            {L"Wallpapers", L"*.mp4;*.jpg;*.jpeg;*.png;*.bmp;*.tiff;*.tif"},
+            {L"MP4 videos", L"*.mp4"},
+            {L"Photos", L"*.jpg;*.jpeg;*.png;*.bmp;*.tiff;*.tif"}
+        };
         if (!folder) check(dialog->SetFileTypes(static_cast<UINT>(std::size(types)), types), "Set file picker filter");
-        check(dialog->SetTitle(folder ? L"Import a wallpaper folder" : multiple ? L"Import videos" :
-                              id ? L"Locate video" : L"Choose a wallpaper video"), "Set the file picker title");
+        check(dialog->SetTitle(folder ? L"Import a wallpaper folder" : multiple ? L"Import wallpapers" :
+                              id ? L"Locate wallpaper" : L"Choose a wallpaper"), "Set the file picker title");
         check(dialog->SetOptions(FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST |
                                 (multiple ? FOS_ALLOWMULTISELECT : 0) | (folder ? FOS_PICKFOLDERS : 0)),
               "Set file picker options");
@@ -1033,6 +1067,10 @@ struct Gui::Impl {
     }
 
     void on_command(UINT id, UINT notification) {
+        if (id >= prism_power_id && id < prism_end_id) {
+            prism_action(id, notification);
+            return;
+        }
         if (id >= visual_power_id && id < slider_id) {
             visual_action(id, notification);
             return;
@@ -1132,7 +1170,10 @@ struct Gui::Impl {
     LRESULT on_message(UINT message, WPARAM wparam, LPARAM lparam) {
         switch (message) {
         case WM_ACTIVATE:
-            if (LOWORD(wparam) == WA_INACTIVE && mirror) mirror({});
+            if (LOWORD(wparam) == WA_INACTIVE) {
+                compare_prism(false);
+                if (mirror) mirror({});
+            }
             else sync_home();
             break;
         case WM_SHOWWINDOW:
@@ -1196,6 +1237,16 @@ struct Gui::Impl {
             }
             break;
         case WM_HSCROLL: {
+            const auto control = reinterpret_cast<HWND>(lparam);
+            if (prism_detail_changed(control)) return 0;
+            if (control == prism_brightness || control == prism_strength) {
+                const auto value = SendMessageW(control, TBM_GETPOS, 0, 0);
+                if (control == prism_brightness && value != prism.brightness)
+                    prism_command(L"effects.brightness", std::to_wstring(value));
+                if (control == prism_strength && value != prism.strength)
+                    prism_command(L"depth.strength", std::to_wstring(value));
+                return 0;
+            }
             for (const auto& slider : sliders) {
                 if (reinterpret_cast<HWND>(lparam) != slider.control) continue;
                 const auto value = static_cast<unsigned>(SendMessageW(slider.control, TBM_GETPOS, 0, 0));
@@ -1221,6 +1272,9 @@ struct Gui::Impl {
             const auto& notice = *reinterpret_cast<NMHDR*>(lparam);
             if (high_contrast || notice.code != NM_CUSTOMDRAW) break;
             if (notice.idFrom >= slider_id && notice.idFrom < slider_id + sliders.size())
+                return paint_slider(*reinterpret_cast<NMCUSTOMDRAW*>(lparam));
+            if (notice.idFrom == prism_strength_id || notice.idFrom == prism_brightness_id ||
+                (notice.idFrom >= prism_detail_id && notice.idFrom < prism_detail_id + prism_details.size()))
                 return paint_slider(*reinterpret_cast<NMCUSTOMDRAW*>(lparam));
             wchar_t cls[32]{};
             GetClassNameW(notice.hwndFrom, cls, ARRAYSIZE(cls));

@@ -22,13 +22,13 @@ private:
 
 std::unique_ptr<Handle> claim_controller();
 
-inline constexpr std::wstring_view controller_pipe_name = L"TurboWallpaper";
+std::wstring controller_pipe_name();
 
 class PipeServer {
 public:
     // Requests can be dispatched concurrently. The caller owns state synchronization.
     using Dispatch = std::function<Response(const Request&, HANDLE stopping)>;
-    explicit PipeServer(Dispatch dispatch, std::wstring_view name = controller_pipe_name);
+    explicit PipeServer(Dispatch dispatch, std::wstring_view name = controller_pipe_name());
     ~PipeServer();
     PipeServer(const PipeServer&) = delete;
     PipeServer& operator=(const PipeServer&) = delete;

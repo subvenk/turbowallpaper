@@ -97,8 +97,16 @@ void Resonance::reset(Video* video) {
     last_sound_ = {};
 }
 
-void Resonance::sync(Video* video, bool playing) noexcept {
-    if (!playing || !video || !settings_.enabled || !settings_.opacity) {
+void Resonance::sync(Video* video, bool playing, bool prism_audio) noexcept {
+    const bool visual = playing && video && settings_.enabled && settings_.opacity;
+    if (!visual && visual_active_) {
+        if (video) video->clear_visualizer();
+        alpha_ = 0;
+        shown_ = {};
+        armed_ = false;
+    }
+    visual_active_ = visual;
+    if (!playing || !video || (!visual && !prism_audio)) {
         if (audio_ || timer_) reset(video);
         return;
     }
@@ -121,7 +129,7 @@ void Resonance::sync(Video* video, bool playing) noexcept {
 }
 
 HANDLE Resonance::wake() const {
-    if (!audio_) return nullptr;
+    if (!audio_ || !visual_active_) return nullptr;
     return armed_ ? timer_->get() : audio_->activity_event();
 }
 

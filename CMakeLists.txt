@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(TurboWallpaper VERSION 0.3.0 LANGUAGES CXX RC)
+project(TurboWallpaper VERSION 0.4.0 LANGUAGES CXX RC)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "TurboWallpaper requires MSVC and an x64 Windows SDK.")
@@ -12,8 +12,31 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
 
-add_library(turbo_playback STATIC src/desktop.cpp src/video.cpp src/overlay.cpp)
-target_link_libraries(turbo_playback PUBLIC d2d1 d3d11 dxgi dcomp mfplat mfreadwrite mfuuid ole32 oleaut32 user32 gdi32)
+find_program(FXC_EXECUTABLE fxc HINTS "C:/Program Files (x86)/Windows Kits/10/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64" REQUIRED)
+set(shader_dir "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+file(MAKE_DIRECTORY "${shader_dir}")
+function(turbo_shader target source entry profile header variable)
+    set(output "${shader_dir}/${header}")
+    add_custom_command(OUTPUT "${output}"
+        COMMAND "${FXC_EXECUTABLE}" /nologo /E "${entry}" /T "${profile}" /Fh "${output}" /Vn "${variable}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}"
+        DEPENDS "src/${source}" VERBATIM)
+    target_sources("${target}" PRIVATE "${output}")
+endfunction()
+
+add_library(turbo_playback STATIC src/desktop.cpp src/video.cpp src/overlay.cpp src/photo.cpp src/prism_surface.cpp
+    src/prism_particles.cpp src/prism_grade.cpp)
+target_include_directories(turbo_playback PRIVATE "${shader_dir}")
+turbo_shader(turbo_playback shaders/prism_surface.hlsl Vertex vs_4_0 prism_surface_vs.hpp kSurfaceVS)
+turbo_shader(turbo_playback shaders/prism_surface.hlsl Pixel ps_4_0 prism_surface_ps.hpp kSurfacePS)
+turbo_shader(turbo_playback shaders/prism_particles.hlsl VSMain vs_4_0 prism_particles_vs.hpp kParticleVS)
+turbo_shader(turbo_playback shaders/prism_particles.hlsl PSMain ps_4_0 prism_particles_ps.hpp kParticlePS)
+turbo_shader(turbo_playback prism_grade.hlsl VS vs_5_0 prism_grade_vs.inc prism_grade_vs)
+turbo_shader(turbo_playback prism_grade.hlsl GradePS ps_5_0 prism_grade_ps.inc prism_grade_ps)
+turbo_shader(turbo_playback prism_grade.hlsl ExtractPS ps_5_0 prism_extract_ps.inc prism_extract_ps)
+turbo_shader(turbo_playback prism_grade.hlsl BlurPS ps_5_0 prism_blur_ps.inc prism_blur_ps)
+turbo_shader(turbo_playback prism_grade.hlsl CompositePS ps_5_0 prism_composite_ps.inc prism_composite_ps)
+target_link_libraries(turbo_playback PUBLIC d2d1 d3d11 dxgi dcomp mfplat mfreadwrite mfuuid ole32 oleaut32 user32 gdi32 windowscodecs)
 target_include_directories(turbo_playback PUBLIC src)
 
 add_executable(turbo-smoke src/smoke.cpp)
@@ -23,7 +46,8 @@ add_library(turbo_audio STATIC src/audio.cpp)
 target_include_directories(turbo_audio PUBLIC src)
 target_link_libraries(turbo_audio PUBLIC ole32)
 
-add_library(turbo_control STATIC src/pipe.cpp src/settings.cpp src/catalog.cpp src/analysis.cpp src/library.cpp src/visual_options.cpp src/resonance.cpp)
+add_library(turbo_control STATIC src/pipe.cpp src/settings.cpp src/catalog.cpp src/analysis.cpp src/library.cpp
+    src/visual_options.cpp src/resonance.cpp src/prism_settings.cpp src/prism_depth.cpp)
 target_link_libraries(turbo_control PUBLIC turbo_audio turbo_playback advapi32 shell32 windowsapp winsqlite3 windowscodecs)
 
 add_executable(turbowallpaper src/cli.cpp)
@@ -31,7 +55,8 @@ target_link_libraries(turbowallpaper PRIVATE turbo_control)
 
 add_executable(turbo-app WIN32 src/app.cpp src/gui.cpp src/app.manifest src/app.rc)
 set_target_properties(turbo-app PROPERTIES OUTPUT_NAME "TurboWallpaper.App")
-target_include_directories(turbo-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/assets" "${CMAKE_CURRENT_SOURCE_DIR}/wallpapers")
+target_include_directories(turbo-app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/assets" "${CMAKE_CURRENT_SOURCE_DIR}/wallpapers"
+    "${CMAKE_CURRENT_SOURCE_DIR}/wallpapers/prism")
 target_link_libraries(turbo-app PRIVATE turbo_control comctl32 dwmapi wtsapi32 uuid d2d1 dwrite windowscodecs comdlg32)
 
 include(CTest)
