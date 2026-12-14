@@ -11,7 +11,12 @@ that matches the colors of your wallpaper. Use the native app or PowerShell.
 
 **[Try Prism v0.4.0-rc.2](https://github.com/subvenk/turbowallpaper/releases/tag/v0.4.0-rc.2)** for photo wallpapers, GPU effects and optional AI depth. The downloads above are for the stable release.
 
-![Skyline dashboard with a wallpaper preview and recent clips](assets/skyline.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/skyline.png">
+  <img src="assets/scenes.webp" alt="Three built-in live wallpapers in motion — Emerald Sky, Solar Eclipse and Ultraviolet" width="840">
+</picture>
+
+*Three of the eight included video wallpapers, shown at 2× speed.* [See how to apply one](#demos) · [See the music visualizer](#music-visualizer)
 
 While Home is in front, the preview shares the desktop video surface.
 Switching apps or tabs, minimizing, pausing or using high contrast brings
@@ -54,7 +59,12 @@ Start a wallpaper, play music and turn on **Music visualizer** in the
 five frames once per clip and keeps the colors steady. Choose a custom
 color or gradient to override them. **Bass pulse** adds a subtle glow.
 
-![Spectrum preview using the wallpaper palette](assets/visualizer.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/visualizer.png">
+  <img src="assets/resonance.webp" alt="Spectrum bars and a waveform moving in the colors of Afterglow" width="800">
+</picture>
+
+*Spectrum and waveform with simulated audio levels.* [Watch the full visualizer demo](https://github.com/user-attachments/assets/b7583552-6dbb-4eea-aaab-07e8f34b0e33)
 
 The controls initially edit global defaults. **Save for wallpaper** copies
 those settings to the current clip. Further edits apply to that clip.
@@ -82,7 +92,7 @@ wallpaper** to keep a combination for one library entry.
 
 ![Prism effects controls with a lake at sunset](assets/prism.png)
 
-Use **Choose media** to select an MP4 or a JPEG, PNG, BMP, or TIFF photo.
+Use **Choose wallpaper** to select an MP4 or a JPEG, PNG, BMP, or TIFF photo.
 Open **Effects → 3D Depth → Install AI depth** for an optional 155 MiB
 download. Apply a photo and select **Generate depth**. Your photo stays
 local and the generated map is cached. You can also use **Import map**
@@ -119,14 +129,16 @@ the ordinary video path and report which effects are unavailable.
 
 ## Demos
 
-Spectrum and waveform with sample artwork and simulated meter data.
+### From a local video to your desktop
 
-https://github.com/user-attachments/assets/b7583552-6dbb-4eea-aaab-07e8f34b0e33
+Pick a video, close the controls and watch it play behind your icons. Drag another MP4 onto the app to switch scenes.
 
-This earlier version shows how to apply and replace a wallpaper with **Choose
-video**, see it play behind the desktop icons, and drag an MP4 into the app.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/skyline.png">
+  <img src="assets/walkthrough.webp" alt="Choosing a local video, seeing it play behind the desktop icons and switching wallpapers by drag and drop" width="768">
+</picture>
 
-https://github.com/user-attachments/assets/4e974e5b-8335-456f-a959-5e8fd84db86c
+*Accelerated walkthrough from an earlier version. In Prism, use **Choose wallpaper**.* [Watch at normal speed](https://github.com/user-attachments/assets/4e974e5b-8335-456f-a959-5e8fd84db86c)
 
 ## Install and use
 
@@ -263,6 +275,16 @@ It checks playback, corrupt replacement handling, pause, resume, and stop.
 
 ~~~powershell
 pwsh -NoProfile -File .\tests\desktop_tests.ps1 -Clip "C:\Wallpapers\Test.mp4"
+~~~
+
+For an isolated check of effects, pause priority, restart persistence and
+favorites, run the script below in an interactive Windows session. It briefly
+draws a test wallpaper. Lock, sleep, display and taskbar notifications are
+simulated on the test controller only. Add `-Audio` with music playing or
+`-Fullscreen` with a fullscreen app in front on the primary display.
+
+~~~powershell
+pwsh -NoProfile -File .\tests\acceptance_tests.ps1
 ~~~
 
 TurboWallpaper uses Explorer's desktop windows to place video behind the icons.

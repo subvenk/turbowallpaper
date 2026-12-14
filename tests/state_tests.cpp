@@ -31,6 +31,16 @@ void test_playback() {
     environment.display_off = true;
     require(suspension(environment) == L"Display is off", "fullscreen preference should preserve display-off suspension");
     environment.display_off = false;
+    environment.display_missing = true;
+    require(playback_state(Intent::playing, false, false, false, environment) == Playback::suspended,
+            "fullscreen override should not resume a disconnected display");
+    environment.asleep = true;
+    environment.display_missing = false;
+    require(playback_state(Intent::playing, false, true, false, environment) == Playback::suspended,
+            "reconnecting while asleep should not resume playback");
+    environment.asleep = false;
+    require(playback_state(Intent::playing, false, true, false, environment) == Playback::playing,
+            "wake with the display reconnected should resume active playback");
     environment.play_during_fullscreen = false;
     environment.fullscreen = false;
     require(playback_state(Intent::paused, false, true, false, environment) == Playback::paused, "clearing a condition should preserve manual pause");
