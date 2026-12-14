@@ -1,5 +1,14 @@
 # TurboWallpaper releases
 
+## 0.4.0 · Prism
+
+- Turn photos into live wallpapers with mouse parallax and cinematic camera movement. Six built-in scenes include depth maps. Import your own map or generate one locally with the optional AI engine.
+- Adjust color, bloom and particles. Save presets or keep different effects for each wallpaper. Use **Hold to compare** to check the original.
+- Open the library and effects from Home, preview Fill and Fit on your display, and click slider values for exact adjustments.
+- Manage the optional depth engine and cache independently from the GUI or PowerShell.
+
+The stable release uses the RC2 application code. Windows 11 acceptance checks covered HDR, display reconnection, sleep and wake, startup, browser video and audio output changes. After an Explorer restart, the running app reattached to the new desktop and resumed rendering without losing the wallpaper selection.
+
 ## 0.4.0-rc.2 · Prism
 
 - Reduced tearing around foreground edges when moving the mouse with 3D depth enabled.
@@ -22,7 +31,7 @@ On one Windows 11 PC, two 10-second 4K60 samples each reported 600 frames with z
 
 A 60-minute hidden photo rendering test presented 76,995 frames. Private memory ranged from 97.74 to 98.50 MiB after warm-up. This test exercised the renderer separately from the desktop scheduler.
 
-Still to verify before stable release: HDR on and off, Explorer restart, monitor disconnect and reconnect, simultaneous browser video playback, and live audio output changes with reactive effects.
+The hardware checks pending at RC1 were completed before the stable release.
 
 ## 0.3.0 · Resonance
 

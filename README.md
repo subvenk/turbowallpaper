@@ -3,13 +3,13 @@
 </p>
 <h1 align="center">TurboWallpaper</h1>
 
-TurboWallpaper plays a muted local video behind your Windows desktop icons.
-Organize your clips, choose a display and add an optional music visualizer
-that matches the colors of your wallpaper. Use the native app or PowerShell.
+Turn a local video or photo into a live wallpaper on Windows 11. Add depth,
+particles and a music visualizer that picks up the colors of your wallpaper.
+Control playback from the native app, the system tray or PowerShell.
 
 **[Download the Windows 11 x64 installer](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
 
-**[Try Prism v0.4.0-rc.2](https://github.com/subvenk/turbowallpaper/releases/tag/v0.4.0-rc.2)** for photo wallpapers, GPU effects and optional AI depth. The downloads above are for the stable release.
+**[v0.4.0 · Prism](https://github.com/subvenk/turbowallpaper/releases/tag/v0.4.0)** is the latest stable release. Try **Home → Built-in → Ronin**, then open **Edit effects → 3D Depth** and choose **Mouse parallax**. The six included depth scenes work offline without installing the optional AI engine.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/skyline.png">
@@ -25,7 +25,7 @@ back the cached still. No second video decoder runs for the preview.
 ## Library
 
 Open **Library**, change **Recently used** to **Built-in**, then double-click
-a scene. All eight wallpapers work offline. Each is a silent 16-second
+a scene. The library includes six [depth scenes](#prism-effects) and eight video wallpapers. Each video is a silent 16-second
 2560 × 1440 H.264 loop at 30 FPS.
 
 | Landscapes | Cities and skies |
@@ -44,7 +44,7 @@ soften highlights. Some elements remain stationary, including the Windows
 icons and taskbar. Animation cannot prevent burn-in. Use a comfortable
 brightness and set Windows to turn off the screen when you're away.
 
-Use **Import files** or **Add folder** to index local MP4s, including subfolders.
+Use **Import files** or **Add folder** to index local videos and photos, including subfolders.
 Search by filename, double-click a card to apply it, or right-click for favorites,
 relinking and removal. Removing a card leaves the original clip untouched.
 Successful playback also adds a clip automatically. Previews and five sampled
@@ -86,7 +86,7 @@ Hover over a slider for help. Click its number or press **F2** to type an
 exact value, then press **Enter** to apply or **Esc** to cancel. Hold
 **Shift** while dragging for finer movement. The arrow keys move one step.
 
-In the v0.4.0 release candidate, open **Effects** to adjust color, bloom,
+Open **Effects** to adjust color, bloom,
 weather and motion. **Hold to compare** shows the original. Use **Save for
 wallpaper** to keep a combination for one library entry.
 
@@ -152,13 +152,13 @@ or colors look wrong, stop the wallpaper and try an SDR H.264 clip.
    **Finish**. Setup opens TurboWallpaper and adds it to Start for your account.
    No administrator access, extraction or PowerShell commands are required.
    The installer is unsigned, so Windows may display a publisher warning.
-2. Pick a **Display** and a sizing mode. **Fill** crops the video to cover the
-   screen. **Fit** keeps the entire frame in view.
-3. Select **Choose media** in Prism (**Choose video** in v0.3.0), or drop a supported file into the window.
-   Playback starts automatically.
+2. On **Home**, select **Choose wallpaper**, drop a photo or video into the
+   window, or double-click a scene in **Library**. Playback starts automatically.
+3. Open **Displays** to preview the monitor and sizing. **Fill** crops the
+   wallpaper to cover the screen. **Fit** keeps the entire frame in view.
+   Select **Apply display settings** to save the change.
 
-To change the monitor or sizing after selecting a clip, select **Apply display
-settings**. Closing the window leaves the controls in the notification area.
+Closing the window leaves the controls in the notification area.
 Use **Stop** to restore the Windows background and free playback resources.
 The clip stays where you saved it.
 
