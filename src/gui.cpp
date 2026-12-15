@@ -316,7 +316,7 @@ struct Gui::Impl {
         NONCLIENTMETRICSW metrics{};
         metrics.cbSize = sizeof(metrics);
         if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi)) return;
-        wcscpy_s(metrics.lfMessageFont.lfFaceName, L"Segoe UI Variable");
+        wcscpy_s(metrics.lfMessageFont.lfFaceName, skyline::ui_fonts().text);
         metrics.lfMessageFont.lfHeight = -px(14);
         HFONT new_font = CreateFontIndirectW(&metrics.lfMessageFont);
         auto heading = metrics.lfMessageFont;
