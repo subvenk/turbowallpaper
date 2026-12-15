@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">TurboWallpaper</h1>
 
-Turn a local video or photo into a live wallpaper on Windows 11. Add depth,
+Turn a local video or photo into a live wallpaper on Windows. Add depth,
 particles and a music visualizer that picks up the colors of your wallpaper.
 Control playback from the native app, the system tray or PowerShell.
 
@@ -142,7 +142,14 @@ Pick a video, close the controls and watch it play behind your icons. Drag anoth
 
 ## Install and use
 
-TurboWallpaper targets Windows 11 x64 with Windows Media Foundation available.
+This compatibility preview targets x64 Windows 10 version 2004 (build 19041)
+and later, including Windows 11. Check your build with `winver`. The stable
+v0.4.0 installer linked above requires Windows 11. For Windows 10, use the
+installer or portable ZIP from the compatibility preview. Actual Windows 10
+desktop playback still needs verification.
+
+Windows Media Foundation is required. On N editions, install the Media
+Feature Pack through Windows Optional Features and restart before testing.
 Use a local SDR H.264 MP4 up to 4K60. Playback is muted and loops automatically.
 Windows uses the display adapter's hardware decoder when available.
 Other codecs depend on installed Windows decoders. If playback stutters
