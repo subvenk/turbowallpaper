@@ -1,7 +1,7 @@
 [Setup]
 AppId=TurboWallpaper
 AppName=TurboWallpaper
-AppVersion=0.4.1-rc.1
+AppVersion=0.4.1-rc.2
 AppPublisher=subvenk
 AppPublisherURL=https://github.com/subvenk/turbowallpaper
 DefaultDirName={localappdata}\Programs\TurboWallpaper

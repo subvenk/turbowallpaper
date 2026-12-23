@@ -145,8 +145,8 @@ Pick a video, close the controls and watch it play behind your icons. Drag anoth
 This compatibility preview targets x64 Windows 10 version 2004 (build 19041)
 and later, including Windows 11. Check your build with `winver`. The stable
 v0.4.0 installer linked above requires Windows 11. For Windows 10, use the
-installer or portable ZIP from the compatibility preview. Actual Windows 10
-desktop playback still needs verification.
+installer or portable ZIP from the compatibility preview. The first compatibility
+preview ran on Windows 10 22H2 (build 19045).
 
 Windows Media Foundation is required. On N editions, install the Media
 Feature Pack through Windows Optional Features and restart before testing.
@@ -243,10 +243,12 @@ turbowallpaper startup on. It restores playback at sign-in only if playback was
 active when the previous session ended.
 
 Playback suspends when Windows locks, sleeps, turns off the display, or a
-foreground fullscreen app covers the selected screen. It resumes when all
+foreground app fills the selected display in fullscreen or maximized mode,
+even with the taskbar visible. Snapped windows and the TurboWallpaper
+controls keep playback running. It resumes when all
 automatic pause conditions clear, provided that you did not pause or stop it
-manually. Enable **Keep playing during fullscreen apps** in the GUI or run
-`turbowallpaper play-during-fullscreen on` to keep playing under fullscreen apps.
+manually. Enable **Keep playing in fullscreen or maximized apps** in the GUI or run
+`turbowallpaper play-during-fullscreen on` to keep playing in either case.
 Run `turbowallpaper play-during-fullscreen off` to restore the default behavior.
 The `play_during_fullscreen` field in `turbowallpaper status --json` reports
 the current preference.
@@ -288,7 +290,8 @@ For an isolated check of effects, pause priority, restart persistence and
 favorites, run the script below in an interactive Windows session. It briefly
 draws a test wallpaper. Lock, sleep, display and taskbar notifications are
 simulated on the test controller only. Add `-Audio` with music playing or
-`-Fullscreen` with a fullscreen app in front on the primary display.
+`-Fullscreen` with a fullscreen app in front on the primary display, or use
+`-Maximized` with a maximized foreground app and a visible taskbar.
 
 ~~~powershell
 pwsh -NoProfile -File .\tests\acceptance_tests.ps1

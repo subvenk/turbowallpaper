@@ -16,7 +16,7 @@ void test_playback() {
     using namespace turbo;
     Conditions environment;
     require(playback_state(Intent::playing, false, true, false, environment) == Playback::playing, "ready video should play");
-    environment.fullscreen = true;
+    environment.coverage = Coverage::fullscreen;
     require(playback_state(Intent::playing, false, true, false, environment) == Playback::suspended, "fullscreen should suspend playback");
     require(playback_state(Intent::paused, false, true, false, environment) == Playback::paused, "manual pause should take precedence");
     environment.locked = true;
@@ -42,12 +42,41 @@ void test_playback() {
     require(playback_state(Intent::playing, false, true, false, environment) == Playback::playing,
             "wake with the display reconnected should resume active playback");
     environment.play_during_fullscreen = false;
-    environment.fullscreen = false;
+    environment.coverage = Coverage::none;
     require(playback_state(Intent::paused, false, true, false, environment) == Playback::paused, "clearing a condition should preserve manual pause");
     require(playback_state(Intent::playing, false, true, false, environment) == Playback::playing, "clearing all conditions should allow automatic resume");
     require(playback_state(Intent::stopped, false, false, false, environment) == Playback::stopped, "automatic resume should never start a stopped clip");
     require(playback_state(Intent::stopped, false, false, true, environment) == Playback::error, "a first-use load failure should remain visible");
     require(playback_state(Intent::playing, false, true, true, environment) == Playback::playing, "a rejected replacement should keep the previous wallpaper playing");
+}
+
+void test_window_coverage() {
+    using namespace turbo;
+    Display display{};
+    display.bounds = {0, 0, 1920, 1080};
+    display.work_area = {0, 0, 1920, 1040};
+    require(window_coverage(display.work_area, display, true) == Coverage::maximized,
+            "maximized browser with bottom taskbar");
+    require(window_coverage(display.work_area, display, false) == Coverage::none, "manually sized window");
+    require(window_coverage({0, 0, 960, 1040}, display, true) == Coverage::none, "partial coverage");
+    require(window_coverage({1, 1, 1919, 1079}, display, false) == Coverage::fullscreen, "F11");
+    require(window_coverage({-1920, 0, 0, 1080}, display, true) == Coverage::none, "other monitor");
+    display.bounds = {-1920, 0, 0, 1080};
+    display.work_area = {-1872, 0, 0, 1080};
+    require(window_coverage({-1871, 0, -1, 1079}, display, true) == Coverage::maximized,
+            "left taskbar on negative-coordinate display");
+    display.work_area = display.bounds;
+    require(window_coverage(display.bounds, display, true) == Coverage::fullscreen, "auto-hidden taskbar");
+    Conditions state;
+    state.coverage = Coverage::maximized;
+    require(suspension(state) == L"Maximized app on the selected display", "maximized reason");
+    require(playback_state(Intent::playing, false, true, false, state) == Playback::suspended, "maximize pauses");
+    state.play_during_fullscreen = true;
+    require(playback_state(Intent::playing, false, true, false, state) == Playback::playing, "override resumes");
+    state.coverage = Coverage::none;
+    state.play_during_fullscreen = false;
+    require(playback_state(Intent::playing, false, true, false, state) == Playback::playing, "restore resumes");
+    require(playback_state(Intent::paused, false, true, false, state) == Playback::paused, "manual pause wins");
 }
 
 void test_video_crop() {
@@ -109,6 +138,7 @@ void test_settings() {
 int main() {
     try {
         test_playback();
+        test_window_coverage();
         test_video_crop();
         test_settings();
         return 0;

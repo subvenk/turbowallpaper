@@ -37,25 +37,25 @@ Response failure(Result result, std::wstring error) {
     return response;
 }
 
-bool fullscreen_on(const Display& display) {
+Coverage foreground_coverage(const Display& display) {
     const HWND foreground = GetForegroundWindow();
-    if (!foreground || foreground == GetShellWindow() || IsIconic(foreground)) return false;
-    // Maximized windows can cover the entire monitor when the taskbar auto-hides.
-    if (IsZoomed(foreground) && (GetWindowLongPtrW(foreground, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) return false;
+    if (!foreground || foreground == GetShellWindow() || !IsWindowVisible(foreground) || IsIconic(foreground))
+        return Coverage::none;
+    DWORD owner{};
+    if (!GetWindowThreadProcessId(foreground, &owner) || owner == GetCurrentProcessId())
+        return Coverage::none; // Keep the live preview moving in our own maximized controls.
     wchar_t cls[64]{};
     GetClassNameW(foreground, cls, static_cast<int>(std::size(cls)));
     const std::wstring_view class_name(cls);
     if (class_name == L"Progman" || class_name == L"WorkerW" || class_name == L"Shell_TrayWnd" ||
-        class_name == L"Shell_SecondaryTrayWnd") return false;
+        class_name == L"Shell_SecondaryTrayWnd") return Coverage::none;
     DWORD cloaked{};
-    if (SUCCEEDED(DwmGetWindowAttribute(foreground, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return false;
+    if (SUCCEEDED(DwmGetWindowAttribute(foreground, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
+        return Coverage::none;
     RECT bounds{};
     if (FAILED(DwmGetWindowAttribute(foreground, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds))) &&
-        !GetWindowRect(foreground, &bounds)) return false;
-    constexpr LONG tolerance = 2;
-    const auto& target = display.bounds;
-    return bounds.left <= target.left + tolerance && bounds.top <= target.top + tolerance &&
-           bounds.right >= target.right - tolerance && bounds.bottom >= target.bottom - tolerance;
+        !GetWindowRect(foreground, &bounds)) return Coverage::none;
+    return window_coverage(bounds, display, IsZoomed(foreground) != FALSE);
 }
 
 std::filesystem::path local_clip(const std::filesystem::path& path) {
@@ -182,8 +182,9 @@ private:
     }
 
     Conditions conditions(const Display* display) const {
-        return {locked_, sleeping_, display_off_, !display, display && fullscreen_on(*display),
-                settings_.play_during_fullscreen};
+        const auto coverage = display && !settings_.play_during_fullscreen
+            ? foreground_coverage(*display) : Coverage::none;
+        return {locked_, sleeping_, display_off_, !display, coverage, settings_.play_during_fullscreen};
     }
 
     Response snapshot(bool include_frames = false) const {

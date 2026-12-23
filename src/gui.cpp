@@ -273,7 +273,7 @@ struct Gui::Impl {
         select_if_changed(fit_select, 0);
 
         apply = child(L"BUTTON", L"&Apply display settings", WS_TABSTOP, apply_id);
-        fullscreen = child(L"BUTTON", L"&Keep playing during fullscreen apps",
+        fullscreen = child(L"BUTTON", L"&Keep playing in fullscreen or maximized apps",
                            WS_TABSTOP | BS_AUTOCHECKBOX, fullscreen_id);
         startup = child(L"BUTTON", L"&Launch at sign-in", WS_TABSTOP | BS_AUTOCHECKBOX, startup_id);
         palette_refresh = child(L"BUTTON", L"Refresh &palette", WS_TABSTOP, palette_id);
@@ -523,7 +523,7 @@ struct Gui::Impl {
         } else if (page == settings_id) {
             canvas.box(rect(x, 66, w, 162), card, 12);
             canvas.box(rect(x + 20, 147, w - 40, 1), line);
-            canvas.label(L"Leave off to save power while you play games or watch videos.", rect(x+20, 112, w-40, 22), 13, dim);
+            canvas.label(L"Leave off to pause when an app fills the selected display.", rect(x+20, 112, w-40, 22), 13, dim);
             canvas.label(L"Start TurboWallpaper automatically when you sign in to Windows.", rect(x+20, 192, w-40, 22), 13, dim);
             canvas.box(rect(x, 246, w, 134), card, 12);
             canvas.label(L"Wallpaper colors", rect(x + 20, 260, w - 40, 26), 17, ink, true);
