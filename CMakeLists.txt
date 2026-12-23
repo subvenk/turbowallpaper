@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(TurboWallpaper VERSION 0.4.0 LANGUAGES CXX RC)
+project(TurboWallpaper VERSION 0.5.0 LANGUAGES CXX RC)
 
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "TurboWallpaper requires MSVC and an x64 Windows SDK.")
@@ -47,8 +47,9 @@ target_include_directories(turbo_audio PUBLIC src)
 target_link_libraries(turbo_audio PUBLIC ole32)
 
 add_library(turbo_control STATIC src/pipe.cpp src/settings.cpp src/catalog.cpp src/analysis.cpp src/library.cpp
-    src/visual_options.cpp src/resonance.cpp src/prism_settings.cpp src/prism_depth.cpp src/depth_installer.cpp)
-target_link_libraries(turbo_control PUBLIC turbo_audio turbo_playback advapi32 shell32 windowsapp winsqlite3 windowscodecs)
+    src/visual_options.cpp src/resonance.cpp src/prism_settings.cpp src/prism_depth.cpp src/depth_installer.cpp
+    src/runtime_policy.cpp src/diagnostics.cpp)
+target_link_libraries(turbo_control PUBLIC turbo_audio turbo_playback advapi32 shell32 windowsapp winsqlite3 windowscodecs psapi)
 
 add_executable(turbowallpaper src/cli.cpp)
 target_link_libraries(turbowallpaper PRIVATE turbo_control)
@@ -86,14 +87,20 @@ if(BUILD_TESTING)
     add_executable(turbo-catalog-tests tests/catalog_tests.cpp)
     target_link_libraries(turbo-catalog-tests PRIVATE turbo_control)
     add_test(NAME catalog COMMAND turbo-catalog-tests)
-    find_program(POWERSHELL_EXECUTABLE pwsh REQUIRED)
-    add_test(NAME cli COMMAND "${POWERSHELL_EXECUTABLE}" -NoProfile -File
+    find_program(POWERSHELL_EXECUTABLE NAMES pwsh powershell REQUIRED)
+    add_test(NAME cli COMMAND "${POWERSHELL_EXECUTABLE}" -ExecutionPolicy Bypass -NoProfile -File
              "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_tests.ps1" "$<TARGET_FILE:turbowallpaper>")
     add_executable(turbo-state-tests tests/state_tests.cpp)
     target_link_libraries(turbo-state-tests PRIVATE turbo_control)
     add_test(NAME state COMMAND turbo-state-tests)
+    add_executable(turbo-policy-tests tests/policy_tests.cpp)
+    target_link_libraries(turbo-policy-tests PRIVATE turbo_control)
+    add_test(NAME policy COMMAND turbo-policy-tests)
     add_executable(turbo-pipe-tests tests/pipe_tests.cpp)
     target_link_libraries(turbo-pipe-tests PRIVATE turbo_control)
     add_test(NAME pipe COMMAND turbo-pipe-tests)
     set_tests_properties(pipe PROPERTIES TIMEOUT 30)
+    add_executable(turbo-diagnostics-tests tests/diagnostics_tests.cpp)
+    target_link_libraries(turbo-diagnostics-tests PRIVATE turbo_control)
+    add_test(NAME diagnostics COMMAND turbo-diagnostics-tests)
 endif()

@@ -4,11 +4,19 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$PSNativeCommandUseErrorActionPreference = $false
 
 function Invoke-Cli([int] $ExpectedCode, [string[]] $Arguments) {
-    $result = & $Exe @Arguments 2>&1
-    $actualCode = $LASTEXITCODE
+    # Native stderr is expected for rejected commands. Windows PowerShell 5.1
+    # turns redirected stderr into ErrorRecords, so keep that redirection
+    # non-terminating here and check the process exit code explicitly.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $result = & $Exe @Arguments 2>&1
+        $actualCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
     $text = $result -join [Environment]::NewLine
     if ($actualCode -ne $ExpectedCode) {
         throw "Expected exit code $ExpectedCode for [$Arguments], got $actualCode. Output: $text"
@@ -67,7 +75,7 @@ try {
 } finally {
     & $Exe exit | Out-Null
     $env:TURBOWALLPAPER_TEST_PROFILE = $oldProfile
-    if ((Split-Path $root -Parent) -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and
+    if ((Split-Path $root -Parent) -eq [IO.Path]::GetTempPath().TrimEnd('\', '/') -and
         (Split-Path $root -Leaf) -like 'TurboWallpaper-Depth-*' -and (Test-Path -LiteralPath $root)) {
         # The exit reply precedes the controller closing its SQLite handles.
         for ($attempt = 0; $attempt -lt 30; $attempt++) {
@@ -106,10 +114,37 @@ $null = Invoke-Cli 2 @('visualizer','style','invalid')
 $null = Invoke-Cli 2 @('visualizer','reset','--json')
 $null = Invoke-Cli 2 @('play-during-fullscreen')
 $null = Invoke-Cli 2 @('play-during-fullscreen', 'maybe')
+$null = Invoke-Cli 2 @('profile')
+$null = Invoke-Cli 2 @('profile', 'set', 'turbo')
+$null = Invoke-Cli 2 @('profile', 'battery', 'maybe')
+$null = Invoke-Cli 2 @('profile', 'status', '--json', 'extra')
+$null = Invoke-Cli 2 @('oled')
+$null = Invoke-Cli 2 @('oled', 'on', 'extra')
+$null = Invoke-Cli 2 @('oled', 'dim-after', '0')
+$null = Invoke-Cli 2 @('oled', 'dim-after', '121')
+$null = Invoke-Cli 2 @('oled', 'dim-after', 'ten')
+$null = Invoke-Cli 2 @('oled', 'black-after', '1')
+$null = Invoke-Cli 2 @('oled', 'black-after', '241')
+$null = Invoke-Cli 2 @('oled', 'dim-amount', '9')
+$null = Invoke-Cli 2 @('oled', 'dim-amount', '81')
+$null = Invoke-Cli 2 @('oled', 'shift', 'maybe')
+$null = Invoke-Cli 2 @('oled', 'preview', '--json')
+$null = Invoke-Cli 2 @('diagnostics', 'bogus')
+$null = Invoke-Cli 2 @('policy')
+$null = Invoke-Cli 2 @('policy', 'reset', 'extra')
 
-$status = Invoke-Cli 0 @('status', '--json') | ConvertFrom-Json -AsHashtable
-foreach ($field in @('playback', 'clip', 'display', 'fit', 'launch_at_sign_in', 'play_during_fullscreen', 'frames_rendered', 'frames_dropped')) {
-    if (!$status.Contains($field)) { throw "Status JSON is missing $field." }
+$status = Invoke-Cli 0 @('status', '--json') | ConvertFrom-Json
+$statusFields = @($status.PSObject.Properties | ForEach-Object Name)
+foreach ($field in @('playback', 'clip', 'display', 'fit', 'launch_at_sign_in', 'play_during_fullscreen', 'frames_rendered', 'frames_dropped', 'profile', 'oled', 'policy_error')) {
+    if ($statusFields -notcontains $field) { throw "Status JSON is missing $field." }
+}
+if ($null -ne $status.profile -and
+    $status.profile.selected -notin @('original', 'balanced', 'eco')) {
+    throw "Invalid performance profile $($status.profile.selected)."
+}
+if ($null -ne $status.oled -and
+    $status.oled.phase -notin @('off', 'active', 'dimmed', 'black')) {
+    throw "Invalid OLED care phase $($status.oled.phase)."
 }
 if ($status.playback -notin @('stopped', 'loading', 'playing', 'paused', 'suspended', 'error')) {
     throw "Invalid playback state $($status.playback)."

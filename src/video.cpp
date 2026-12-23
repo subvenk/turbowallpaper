@@ -99,6 +99,22 @@ std::optional<uint64_t> frame_count(IMFMediaEngineEx* engine, MF_MEDIA_ENGINE_ST
     return result;
 }
 
+std::optional<double> source_frame_rate(const std::filesystem::path& path) {
+    constexpr auto first_video = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+    ComPtr<IMFSourceReader> reader;
+    ComPtr<IMFMediaType> type;
+    if (FAILED(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader)) ||
+        FAILED(reader->GetNativeMediaType(first_video, 0, &type)))
+        return std::nullopt;
+    UINT32 numerator{}, denominator{};
+    if (FAILED(MFGetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, &numerator, &denominator)) ||
+        !numerator || !denominator)
+        return std::nullopt;
+    const double fps = static_cast<double>(numerator) / static_cast<double>(denominator);
+    if (!std::isfinite(fps) || fps < 1 || fps > 240) return std::nullopt;
+    return fps;
+}
+
 } // namespace
 
 const char* video_timeout_message(const std::filesystem::path& path) {
@@ -136,6 +152,10 @@ struct Video::Impl {
     ComPtr<IDCompositionDevice> compositor;
     ComPtr<IDCompositionTarget> target;
     ComPtr<IDCompositionVisual> root;
+    ComPtr<IDCompositionVisual> content;
+    ComPtr<IDCompositionVisual> cover;
+    ComPtr<IDCompositionSurface> cover_surface;
+    ComPtr<IDCompositionEffectGroup> cover_effect;
     ComPtr<IDCompositionVisual> visual;
     ComPtr<IUnknown> surface;
     ComPtr<IDCompositionTarget> preview;
@@ -147,11 +167,88 @@ struct Video::Impl {
     std::future<Photo> photo_open;
     std::filesystem::path pending_depth;
     std::wstring prism_error;
+    std::wstring care_error;
+    std::wstring cover_error;
     unsigned image_width{}, image_height{};
+    unsigned source_width{}, source_height{};
+    std::optional<double> source_fps;
     uint64_t presented{};
     bool frame_server{};
     bool playing{true};
     bool visible{};
+    bool care_dim{}, care_black{}, care_shift{};
+    unsigned care_dim_percent{};
+    int care_shift_x{}, care_shift_y{};
+
+    void clear_cover() noexcept {
+        cover.Reset();
+        cover_surface.Reset();
+        cover_effect.Reset();
+    }
+
+    void attach_cover() {
+        if (!compositor || !root || !content) throw std::runtime_error("The wallpaper composition is not ready.");
+        clear_cover();
+        try {
+            check(compositor->CreateVisual(&cover), "Create the wallpaper cover");
+            check(compositor->CreateEffectGroup(&cover_effect), "Create the wallpaper tint");
+            check(cover_effect->SetOpacity(0.f), "Hide the wallpaper tint");
+            check(cover->SetEffect(cover_effect.Get()), "Attach the wallpaper tint");
+            check(compositor->CreateSurface(1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_IGNORE,
+                                            &cover_surface), "Create the wallpaper cover surface");
+            POINT offset{};
+            ComPtr<ID3D11Texture2D> texture;
+            check(cover_surface->BeginDraw(nullptr, IID_PPV_ARGS(&texture), &offset), "Draw the wallpaper cover");
+            D3D11_TEXTURE2D_DESC description{};
+            texture->GetDesc(&description);
+            const D3D11_RENDER_TARGET_VIEW_DESC view_description{description.Format, D3D11_RTV_DIMENSION_TEXTURE2D};
+            ComPtr<ID3D11RenderTargetView> view;
+            check(graphics->CreateRenderTargetView(texture.Get(), &view_description, &view),
+                  "Prepare the wallpaper cover");
+            ComPtr<ID3D11DeviceContext> context;
+            graphics->GetImmediateContext(&context);
+            constexpr float black[]{0.f, 0.f, 0.f, 1.f};
+            context->ClearRenderTargetView(view.Get(), black);
+            context->Flush();
+            check(cover_surface->EndDraw(), "Finish the wallpaper cover");
+            check(cover->SetContent(cover_surface.Get()), "Attach the wallpaper cover");
+            check(root->AddVisual(cover.Get(), TRUE, content.Get()), "Place the wallpaper cover");
+            cover_error.clear();
+        } catch (...) {
+            clear_cover();
+            throw;
+        }
+    }
+
+    void report_cover_failure(const std::exception& error) {
+        clear_cover();
+        auto message = L"OLED dimming and blackout are unavailable on this system. " + wide(error.what());
+        if (message.size() > 240) message.resize(240);
+        cover_error = std::move(message);
+    }
+
+    void update_care() {
+        if (!content) return;
+        const float width = static_cast<float>(display.bounds.right - display.bounds.left);
+        const float height = static_cast<float>(display.bounds.bottom - display.bounds.top);
+        D2D_MATRIX_3X2_F transform{1, 0, 0, 1, 0, 0};
+        if (care_shift && fit == Fit::fill && width > 0 && height > 0) {
+            const float scale = std::max((width + 4.f) / width, (height + 4.f) / height);
+            transform = {scale, 0, 0, scale,
+                         (width - width * scale) / 2 + care_shift_x,
+                         (height - height * scale) / 2 + care_shift_y};
+        }
+        check(content->SetTransform(transform), "Position the wallpaper content");
+        if (cover && cover_effect) {
+            check(cover_effect->SetOpacity(care_black ? 1.f : care_dim ? care_dim_percent / 100.f : 0.f),
+                  "Set the wallpaper tint");
+            if (width > 0 && height > 0) {
+                const D2D_MATRIX_3X2_F scale{width, 0, 0, height, 0, 0};
+                check(cover->SetTransform(scale), "Cover the wallpaper");
+            }
+        }
+        check(compositor->Commit(), "Commit the wallpaper tint");
+    }
 };
 
 Video::Video(const std::filesystem::path& path, const Display& display, Fit fit, bool processed)
@@ -204,6 +301,7 @@ Video::Video(const std::filesystem::path& path, const Display& display, Fit fit,
     std::unique_ptr<wchar_t, decltype(free_bstr)> url(SysAllocString(L"file:///wallpaper.mp4"), free_bstr);
     if (!url) throw std::bad_alloc();
     check(video.extended->SetSourceFromByteStream(video.stream.Get(), url.get()), "Load the MP4 video");
+    video.source_fps = source_frame_rate(path);
     check(video.engine->SetLoop(TRUE), "Enable video looping");
     check(video.engine->Play(), "Start video preroll");
 }
@@ -220,6 +318,8 @@ bool Video::prepare() {
         video.prism->photo(photo);
         video.image_width = photo.source_width;
         video.image_height = photo.source_height;
+        video.source_width = photo.source_width;
+        video.source_height = photo.source_height;
         if (!video.pending_depth.empty()) {
             try { depth_map(video.pending_depth); }
             catch (const std::exception& e) {
@@ -241,13 +341,22 @@ bool Video::prepare() {
     check(DCompositionCreateDevice(dxgi.Get(), IID_PPV_ARGS(&video.compositor)), "Start DirectComposition");
     check(video.compositor->CreateTargetForHwnd(video.window.hwnd(), TRUE, &video.target), "Bind the wallpaper surface");
     check(video.compositor->CreateVisual(&video.root), "Create wallpaper composition");
+    check(video.compositor->CreateVisual(&video.content), "Create wallpaper content");
     check(video.compositor->CreateVisual(&video.visual), "Create video composition");
     if (video.prism)
         check(video.prism->surface()->QueryInterface(IID_PPV_ARGS(&video.surface)), "Use the GPU wallpaper swap chain");
     else
         check(video.compositor->CreateSurfaceFromHandle(swap_chain, &video.surface), "Use Media Foundation's swap chain");
     check(video.visual->SetContent(video.surface.Get()), "Set video content");
-    check(video.root->AddVisual(video.visual.Get(), TRUE, nullptr), "Add the video to the wallpaper");
+    check(video.content->AddVisual(video.visual.Get(), TRUE, nullptr), "Add the video to the wallpaper content");
+    check(video.root->AddVisual(video.content.Get(), TRUE, nullptr), "Add the wallpaper content");
+    try {
+        video.attach_cover();
+    } catch (const std::exception& error) {
+        // Care is optional; ordinary playback must still work if DComp refuses
+        // the tiny cover surface. Retry only after a layout or surface change.
+        video.report_cover_failure(error);
+    }
     check(video.target->SetRoot(video.root.Get()), "Set wallpaper composition");
     check(video.compositor->Commit(), "Commit the wallpaper composition");
     check(video.compositor->WaitForCommitCompletion(), "Wait for the wallpaper composition");
@@ -269,9 +378,24 @@ void Video::layout(const Display& display, Fit fit) {
     video.display = display;
     video.fit = fit;
     video.window.resize(display);
+    if (!video.cover && !video.cover_error.empty() && video.compositor && video.root && video.content) {
+        try {
+            video.attach_cover();
+        } catch (const std::exception& error) {
+            video.report_cover_failure(error);
+        }
+    }
     if (video.prism) {
         video.prism->resize(display.bounds.right - display.bounds.left, display.bounds.bottom - display.bounds.top);
         if (is_photo() && video.surface) render();
+        if (!is_photo() && video.engine) {
+            DWORD width{}, height{};
+            if (SUCCEEDED(video.engine->GetNativeVideoSize(&width, &height)) && width && height) {
+                video.source_width = width;
+                video.source_height = height;
+            }
+        }
+        if (video.content) video.update_care();
         return;
     }
     if (!video.events->loaded) return;
@@ -279,6 +403,8 @@ void Video::layout(const Display& display, Fit fit) {
     DWORD width{}, height{}, aspect_x{}, aspect_y{};
     check(video.engine->GetNativeVideoSize(&width, &height), "Read the clip dimensions");
     if (!width || !height) throw std::runtime_error("The clip has no usable video size.");
+    video.source_width = width;
+    video.source_height = height;
     video.engine->GetVideoAspectRatio(&aspect_x, &aspect_y);
     const float aspect = aspect_x && aspect_y ? static_cast<float>(aspect_x) / aspect_y : static_cast<float>(width) / height;
     const RECT destination{0, 0, display.bounds.right - display.bounds.left, display.bounds.bottom - display.bounds.top};
@@ -288,6 +414,7 @@ void Video::layout(const Display& display, Fit fit) {
     const MFARGB black{0, 0, 0, 255};
     // The windowless swap chain starts at 640 by 480, independent of the clip's native size.
     check(video.extended->UpdateVideoStream(&source, &destination, &black), "Size video to the selected display");
+    if (video.content) video.update_care();
 }
 
 // Attach the existing Media Foundation surface to a second visual. The desktop
@@ -371,15 +498,56 @@ void Video::play() {
     video.visible = true;
 }
 
-void Video::pause() {
+void Video::pause(bool keep_visible) {
     auto& video = *impl_;
-    if (video.visible) video.window.show(false);
-    video.visible = false;
+    if (!keep_visible && video.visible) video.window.show(false);
+    if (keep_visible) {
+        if (!video.visible) video.window.show(true);
+        video.visible = true;
+    } else {
+        video.visible = false;
+    }
     if (video.playing && video.engine) check(video.engine->Pause(), "Pause the wallpaper");
     video.playing = false;
     clear_visualizer();
     clear_particles();
 }
+
+bool Video::care(bool dim, unsigned dim_percent, bool black, bool shift, int shift_x, int shift_y) {
+    auto& video = *impl_;
+    if ((dim || black) && !video.cover) {
+        if (video.cover_error.empty())
+            video.cover_error = L"OLED dimming and blackout are unavailable on this system.";
+        return false;
+    }
+    video.care_dim = dim;
+    video.care_dim_percent = dim_percent;
+    video.care_black = black;
+    video.care_shift = shift;
+    video.care_shift_x = shift_x;
+    video.care_shift_y = shift_y;
+    try {
+        video.update_care();
+        video.care_error.clear();
+        return true;
+    } catch (const std::exception& error) {
+        auto message = L"OLED care stopped on this display. " + wide(error.what());
+        if (message.size() > 240) message.resize(240);
+        video.care_error = std::move(message);
+        video.care_dim = video.care_black = video.care_shift = false;
+        try { video.update_care(); } catch (...) {}
+        return false;
+    }
+}
+
+std::wstring_view Video::care_error() const noexcept {
+    return !impl_->care_error.empty() ? std::wstring_view(impl_->care_error)
+                                      : std::wstring_view(impl_->cover_error);
+}
+
+unsigned Video::width() const noexcept { return impl_->source_width; }
+unsigned Video::height() const noexcept { return impl_->source_height; }
+std::optional<double> Video::source_fps() const noexcept { return impl_->source_fps; }
 
 bool Video::visualize(const VisualSettings& settings, const AudioFrame& frame, float alpha, const Palette& colors) {
     auto& video = *impl_;

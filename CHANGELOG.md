@@ -1,5 +1,41 @@
 # TurboWallpaper releases
 
+## 0.5.0-rc.1 · OLED care, performance profiles and diagnostics
+
+This is a prerelease. v0.4.0 remains the latest stable download. No v0.5.0 performance
+measurements have been recorded yet. See
+[docs/v0.5.0-verification.md](docs/v0.5.0-verification.md) for passed automated
+checks and open hardware, visual and benchmark verification.
+
+- Include Windows 10 x64 support from build 19041 and pause behind maximized
+  apps even when the taskbar remains visible. The fullscreen preference
+  controls both fullscreen and maximized apps.
+- Add opt-in OLED care for the wallpaper layer: dim-after timer, 10–80% dim
+  opacity, black-after timer that suspends playback, five-second preview, and
+  Fill-only pixel shift (at most ±2 px on a 16-step loop, one step per minute).
+  Manual pause/stop and existing suspension reasons retain priority; the
+  compositor cover fails open and reports an unavailable state. Default off.
+- Add Original, Balanced and Eco performance profiles as runtime upper limits,
+  with native-video preference in Eco and optional **Use Eco on battery** with
+  one-second AC/battery debounce. Caps are not saved into wallpaper settings.
+  Default Original; battery override default off.
+- Add on-demand diagnostics with a bounded 32-event ring, 1 Hz GUI sampling only
+  while the Diagnostics tab is visible and not minimized, process CPU/memory
+  and presentation measurements, and allowlisted safe reports (text/JSON) for
+  GUI copy and CLI. No background profiler or new telemetry.
+- Add Settings tabs for General, OLED care, Performance and Diagnostics, tray
+  profile and OLED actions, and v0.5 IPC controls (`profile`, `oled`,
+  `diagnostics`, `policy reset`, `status_v5`). Existing playback settings,
+  commands and legacy status clients remain compatible; a missing, malformed
+  or newer policy file uses safe defaults while preserving unreadable bytes
+  until explicit `policy reset`.
+- Automated checks on 2026-12-23: release build and CTest 12/12
+  (`depth-uninstall`, `library`, `visual-options`, `overlay`, `audio`,
+  `analysis`, `catalog`, `cli`, `state`, `policy`, `pipe`, `diagnostics`), plus
+  isolated controller/CLI and GUI smoke checks against temporary test profiles.
+  Manual OLED/compositor/HDR/DPI/battery checks, installer and MSIX upgrade
+  checks on real devices and performance benchmarks remain open.
+
 ## 0.4.0 · Prism
 
 - Turn photos into live wallpapers with mouse parallax and cinematic camera movement. Six built-in scenes include depth maps. Import your own map or generate one locally with the optional AI engine.

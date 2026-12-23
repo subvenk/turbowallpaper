@@ -1,4 +1,5 @@
 #include "gui.hpp"
+#include "profile_effects.hpp"
 #include "depth_installer.hpp"
 #include "settings.hpp"
 #include "overlay.hpp"
@@ -33,7 +34,8 @@ namespace {
 
 enum : UINT {
     choose_id = 100, display_id, fit_id, apply_id, toggle_id, stop_id, startup_id,
-    tray_open_id, tray_exit_id, fullscreen_id, favorite_id, palette_id,
+    tray_open_id, tray_exit_id, tray_profile_original_id, tray_profile_balanced_id, tray_profile_eco_id,
+    tray_oled_id, fullscreen_id, favorite_id, palette_id,
     import_files_id, import_folder_id, search_id, sort_id, previous_id, next_id, cancel_id, library_link_id,
     edit_effects_id, scenes_id,
     home_id = 200, library_id, favorites_id, prism_id, visual_id, displays_id, settings_id, nav_end, card_id = 300
@@ -273,13 +275,14 @@ struct Gui::Impl {
         select_if_changed(fit_select, 0);
 
         apply = child(L"BUTTON", L"&Apply display settings", WS_TABSTOP, apply_id);
-        fullscreen = child(L"BUTTON", L"&Keep playing during fullscreen apps",
+        fullscreen = child(L"BUTTON", L"&Keep playing in fullscreen or maximized apps",
                            WS_TABSTOP | BS_AUTOCHECKBOX, fullscreen_id);
         startup = child(L"BUTTON", L"&Launch at sign-in", WS_TABSTOP | BS_AUTOCHECKBOX, startup_id);
         palette_refresh = child(L"BUTTON", L"Refresh &palette", WS_TABSTOP, palette_id);
         initialize_visual();
         initialize_prism();
         initialize_sliders();
+        initialize_settings();
         error_label = child(L"STATIC", L"", SS_NOPREFIX | SS_ENDELLIPSIS);
         DragAcceptFiles(window, TRUE);
         update_theme();
@@ -316,7 +319,7 @@ struct Gui::Impl {
         NONCLIENTMETRICSW metrics{};
         metrics.cbSize = sizeof(metrics);
         if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi)) return;
-        wcscpy_s(metrics.lfMessageFont.lfFaceName, L"Segoe UI Variable");
+        wcscpy_s(metrics.lfMessageFont.lfFaceName, skyline::ui_fonts().text);
         metrics.lfMessageFont.lfHeight = -px(14);
         HFONT new_font = CreateFontIndirectW(&metrics.lfMessageFont);
         auto heading = metrics.lfMessageFont;
@@ -336,7 +339,8 @@ struct Gui::Impl {
             title_font = new_title_font;
         }
         for (const HWND combo : {display_select, fit_select, sort, style_combo, color_combo, fps_combo, bands_combo,
-                                 position_combo, prism_style, prism_camera, prism_rate, prism_presets_combo}) {
+                                 position_combo, prism_style, prism_camera, prism_rate, prism_presets_combo,
+                                 care_dim_combo, care_black_combo}) {
             SendMessageW(combo, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), px(31));
             SendMessageW(combo, CB_SETITEMHEIGHT, 0, px(29));
         }
@@ -358,6 +362,7 @@ struct Gui::Impl {
 #include "gui_visual.inc"
 #include "gui_prism.inc"
 #include "gui_sliders.inc"
+#include "gui_settings.inc"
 
     static constexpr int home_top = 84;
     int nav_y(int index) const {
@@ -425,12 +430,13 @@ struct Gui::Impl {
         place(fit_label, left + body - 140, controls + 12, 116, 22, displays);
         place(fit_select, left + body - 140, controls + 39, 116, 112, displays);
         place(apply, left + 24, controls + 124, 200, 38, displays);
-        const bool preferences = page == settings_id;
+        const bool preferences = page == settings_id && settings_tab == 0;
         place(fullscreen, left + 20, 77, body - 40, 39, preferences);
         place(startup, left + 20, 157, body - 40, 39, preferences);
         place(palette_refresh, left + 20, 323, 164, 38, preferences);
         layout_visual();
         layout_prism();
+        layout_settings();
         update_hint();
         place(error_label, left, height - 59, body, 20);
         if (capacity() != old_capacity && IsWindowVisible(window)) {
@@ -521,14 +527,7 @@ struct Gui::Impl {
                                                     : L"Fit keeps the entire frame visible.",
                          rect(x + 24, top + 80, w - 48, 32), 15, dim);
         } else if (page == settings_id) {
-            canvas.box(rect(x, 66, w, 162), card, 12);
-            canvas.box(rect(x + 20, 147, w - 40, 1), line);
-            canvas.label(L"Leave off to save power while you play games or watch videos.", rect(x+20, 112, w-40, 22), 13, dim);
-            canvas.label(L"Start TurboWallpaper automatically when you sign in to Windows.", rect(x+20, 192, w-40, 22), 13, dim);
-            canvas.box(rect(x, 246, w, 134), card, 12);
-            canvas.label(L"Wallpaper colors", rect(x + 20, 260, w - 40, 26), 17, ink, true);
-            canvas.label(L"Auto color uses these shades for the music visualizer.", rect(x + 20, 287, w - 40, 24), 14, dim);
-            if (current.width && !high_contrast) draw_palette(x+w-124, 332);
+            paint_settings(card, ink, dim);
         }
 
         if (importing) canvas.label(processed ? std::format(L"Processed {}", processed) : L"Reading files\u2026", rect(17, h - 161, side - 32, 28),
@@ -539,6 +538,10 @@ struct Gui::Impl {
         canvas.box(rect(19, h - 22, 8, 8), lamp, 4);
         auto summary = playback_text(status.playback);
         if (!status.reason.empty()) summary += L"  \u00B7  " + status.reason;
+        if (profile.available && profile.effective != profile.selected)
+            summary += L"  \u00B7  " + std::wstring(profile_name(profile.effective)) + L" profile";
+        if (care.available && care.enabled && care.phase != CarePhase::active && care.phase != CarePhase::off)
+            summary += L"  \u00B7  " + care_phase_text(care.phase);
         canvas.label(summary, rect(36, h - 36, full - 224, 36), 13, dim);
         auto output = status.display ? L"Display " + std::to_wstring(*status.display) : L"No display";
         output += status.fit == Fit::fill ? L"   /   Fill" : L"   /   Fit";
@@ -562,10 +565,11 @@ struct Gui::Impl {
             SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
             return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
         }
-        const bool in_panel = control == display_label || control == fit_label;
+        const bool in_panel = control == display_label || control == fit_label || settings_panel_control(control);
         COLORREF ink = text_color;
         if (control == reason) ink = secondary_text;
         if (control == error_label) ink = showing_hint ? secondary_text : error_color;
+        if (control == diag_feedback) ink = diag_feedback_error ? error_color : secondary_text;
         SetBkColor(dc, in_panel ? panel : background);
         SetTextColor(dc, ink);
         return reinterpret_cast<LRESULT>(in_panel ? panel_brush : background_brush);
@@ -580,9 +584,11 @@ struct Gui::Impl {
         const bool pressed = enabled && (state & BST_PUSHED);
         const bool checked = (state & BST_CHECKED) != 0;
         const bool nav_button = id >= home_id && id < nav_end;
-        const bool checkbox = control == fullscreen || control == startup || control == pulse || control == power;
+        const bool checkbox = control == fullscreen || control == startup || control == pulse || control == power ||
+                              control == care_master || control == care_shift || control == profile_battery;
         const bool prism_switch = control == prism_power || control == prism_bloom || control == prism_particles ||
                                   control == prism_depth || control == prism_reactive || control == prism_invert;
+        const bool radio = id >= settings_profile_original_id && id <= settings_profile_eco_id;
         const bool thumbnail = id >= card_id && id - card_id < items.size();
         const float w = static_cast<float>(item.rc.right - item.rc.left) * 96.f / dpi;
         const float h = static_cast<float>(item.rc.bottom - item.rc.top) * 96.f / dpi;
@@ -591,7 +597,8 @@ struct Gui::Impl {
         std::wstring label(caption);
         std::erase(label, L'&');
         if (!canvas.begin(item.hdc, item.rc, dpi)) return false;
-        const bool on_panel = nav_button || control == cancel || (checkbox && page != visual_id) || control == apply || control == palette_refresh;
+        const bool on_panel = nav_button || control == cancel || (checkbox && page != visual_id) ||
+            control == apply || control == palette_refresh || settings_panel_control(control);
         canvas.box(rect(0, 0, w, h), on_panel ? panel : background);
         if (nav_button) {
             const bool selected = page == id;
@@ -600,12 +607,26 @@ struct Gui::Impl {
             const auto color = selected ? blue_hover : hovered ? text_color : secondary_text;
             canvas.glyph(pages[id - home_id].symbol, rect(10, 0, 22, h), 17, color);
             canvas.label(label, rect(42, 0, w - 44, h), 15, color, selected);
+        } else if (id >= settings_tab_general_id && id <= settings_tab_diag_id) {
+            const bool selected = id == settings_tab_general_id + settings_tab;
+            if (hovered || pressed) canvas.box(rect(0, 0, w, h - 2), field, 6);
+            canvas.label(label, rect(0, 0, w, h - 3), w < 87 ? 13 : 14, selected ? blue_hover :
+                         hovered ? text_color : secondary_text, selected, DWRITE_TEXT_ALIGNMENT_CENTER);
+            canvas.box(rect(0, h - (selected ? 3.f : 1.f), w, selected ? 3.f : 1.f),
+                       selected ? blue : field, 1);
         } else if ((id >= look_id && id <= bass_id) || (id >= prism_overview_id && id <= prism_presets_id)) {
             const bool selected = id == tab || id == prism_tab;
             if (hovered || pressed) canvas.box(rect(0, 0, w, h-2), field, 6);
             canvas.label(label, rect(0, 0, w, h-3), w < 87 ? 13 : 14, selected ? blue_hover :
                          hovered ? text_color : secondary_text, selected, DWRITE_TEXT_ALIGNMENT_CENTER);
             canvas.box(rect(0, h-(selected ? 3.f : 1.f), w, selected ? 3.f : 1.f), selected ? blue : field, 1);
+        } else if (radio) {
+            const bool selected = (state & BST_CHECKED) != 0;
+            const COLORREF ink = enabled ? text_color : disabled_text;
+            canvas.label(label, rect(30, 0, w - 30, h), 15, ink);
+            canvas.box(rect(4, h / 2 - 9, 18, 18), selected ? blue : field, 9);
+            canvas.outline(rect(4, h / 2 - 9, 18, 18), selected ? blue_hover : border, 9);
+            if (selected) canvas.box(rect(9, h / 2 - 4, 8, 8), background, 4);
         } else if (checkbox) {
             canvas.label(label, rect(0, 0, w - 62, h), 15, text_color);
             canvas.box(rect(w - 46, h / 2 - 11, 42, 22), checked ? hovered ? blue_hover : blue : hovered ? border : field, 11);
@@ -638,7 +659,8 @@ struct Gui::Impl {
             canvas.label(label, rect(4,0,w-25,h), 14, blue_hover, true, DWRITE_TEXT_ALIGNMENT_CENTER);
             canvas.glyph(L"\uE76C", rect(w-23,0,20,h), 11, blue_hover);
         } else {
-            const bool primary = enabled && (control == choose || control == apply || control == import_files);
+            const bool primary = enabled && (control == choose || control == apply || control == import_files ||
+                                             control == care_preview);
             const COLORREF fill = primary ? pressed ? blue_pressed : hovered ? blue_hover : blue
                                           : pressed ? panel : hovered ? border : field;
             const COLORREF ink = !enabled ? disabled_text : primary ? background : text_color;
@@ -837,6 +859,7 @@ struct Gui::Impl {
         if (in_library() && GetWindowTextLengthW(search)) SetWindowTextW(search, L"");
         reload();
         layout();
+        update_diagnostics_timer();
         for (const auto control : nav) InvalidateRect(control, nullptr, FALSE);
         SetFocus(nav[page - home_id]);
     }
@@ -870,6 +893,13 @@ struct Gui::Impl {
         sync(response);
         sync_visual(response);
         sync_prism(response);
+        if (response.profile.available) {
+            profile = response.profile;
+            policy_error = response.policy_error;
+        }
+        if (response.care.available) care = response.care;
+        if (response.diagnostics.available) diagnostics = response.diagnostics;
+        sync_settings();
         const auto old_choice = selected_display();
         const bool monitors_changed = !same_displays(monitors, response.displays);
         std::wstring draft_id;
@@ -1081,6 +1111,8 @@ struct Gui::Impl {
         if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
         else ShowWindow(window, SW_SHOW);
         SetForegroundWindow(window);
+        update_diagnostics_timer();
+        if (diagnostics_page()) poll_diagnostics();
     }
 
     NOTIFYICONDATAW tray_data() const {
@@ -1096,7 +1128,7 @@ struct Gui::Impl {
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = tray_message;
         data.hIcon = tray_icon;
-        wcscpy_s(data.szTip, L"TurboWallpaper");
+        swprintf_s(data.szTip, L"TurboWallpaper v%ls", app_version);
         if (Shell_NotifyIconW(NIM_MODIFY, &data) || Shell_NotifyIconW(NIM_ADD, &data)) {
             data.uVersion = NOTIFYICON_VERSION_4;
             tray_version4 = Shell_NotifyIconW(NIM_SETVERSION, &data) != FALSE;
@@ -1115,6 +1147,20 @@ struct Gui::Impl {
                     will_pause() ? L"&Pause" : L"&Resume");
         AppendMenuW(menu, MF_STRING | (can_stop() ? 0 : MF_GRAYED), stop_id, L"&Stop");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        const HMENU profile_menu = CreatePopupMenu();
+        if (profile_menu) {
+            const UINT enabled = profile.available ? 0 : MF_GRAYED;
+            AppendMenuW(profile_menu, MF_STRING | enabled |
+                (profile.selected == Profile::original ? MF_CHECKED : 0), tray_profile_original_id, L"&Original");
+            AppendMenuW(profile_menu, MF_STRING | enabled |
+                (profile.selected == Profile::balanced ? MF_CHECKED : 0), tray_profile_balanced_id, L"&Balanced");
+            AppendMenuW(profile_menu, MF_STRING | enabled |
+                (profile.selected == Profile::eco ? MF_CHECKED : 0), tray_profile_eco_id, L"&Eco");
+            AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(profile_menu), L"&Performance profile");
+        }
+        AppendMenuW(menu, MF_STRING | (care.available ? 0 : MF_GRAYED) |
+                    (care.enabled ? MF_CHECKED : 0), tray_oled_id, L"OLED &care");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, tray_exit_id, L"E&xit");
         SetMenuDefaultItem(menu, tray_open_id, FALSE);
         SetForegroundWindow(window);
@@ -1126,6 +1172,10 @@ struct Gui::Impl {
     }
 
     void on_command(UINT id, UINT notification) {
+        if (id >= settings_tab_general_id && id <= settings_policy_reset_id) {
+            settings_action(id, notification);
+            return;
+        }
         if (id >= prism_power_id && id < prism_end_id) {
             prism_action(id, notification);
             return;
@@ -1222,6 +1272,10 @@ struct Gui::Impl {
             issue(request);
             break;
         }
+        case tray_profile_original_id: policy_command(L"profile.set", L"original"); break;
+        case tray_profile_balanced_id: policy_command(L"profile.set", L"balanced"); break;
+        case tray_profile_eco_id: policy_command(L"profile.set", L"eco"); break;
+        case tray_oled_id: policy_command(care.enabled ? L"oled.off" : L"oled.on"); break;
         case tray_open_id: show(); break;
         case tray_exit_id: command(Command::exit); break;
         case IDCANCEL: ShowWindow(window, SW_HIDE); break;
@@ -1240,10 +1294,12 @@ struct Gui::Impl {
         case WM_SHOWWINDOW:
             if (!wparam && mirror) mirror({});
             if (!wparam) { canvas.release(); slider_canvas.release(); }
+            update_diagnostics_timer();
             break;
         case WM_SIZE:
             if (wparam != SIZE_MINIMIZED) layout();
             else if (mirror) mirror({});
+            update_diagnostics_timer();
             return 0;
         case WM_GETMINMAXINFO: minimum_size(*reinterpret_cast<MINMAXINFO*>(lparam)); return 0;
         case WM_SETTINGCHANGE:
@@ -1300,6 +1356,22 @@ struct Gui::Impl {
             break;
         case WM_HSCROLL: {
             const auto control = reinterpret_cast<HWND>(lparam);
+            if (control == care_dim_slider) {
+                const auto value = static_cast<int>(SendMessageW(control, TBM_GETPOS, 0, 0));
+                if (GetFocus() != care_dim_edit) set_text(care_dim_edit, std::to_wstring(value));
+                const auto code = LOWORD(wparam);
+                if (code == TB_THUMBTRACK) {
+                    care_dim_pending = true;
+                    SetTimer(window, settings_slider_timer, 200, nullptr);
+                } else if (code == TB_ENDTRACK) {
+                    KillTimer(window, settings_slider_timer);
+                    care_dim_pending = false;
+                    commit_care_amount();
+                } else if (!care_dim_pending) {
+                    commit_care_amount();
+                }
+                return 0;
+            }
             if (prism_detail_changed(control)) return 0;
             if (control == prism_brightness || control == prism_strength) {
                 const auto value = SendMessageW(control, TBM_GETPOS, 0, 0);
@@ -1344,6 +1416,21 @@ struct Gui::Impl {
         case WM_COMMAND: on_command(LOWORD(wparam), HIWORD(wparam)); return 0;
         case WM_DROPFILES: drop_clip(reinterpret_cast<HDROP>(wparam)); return 0;
         case WM_TIMER:
+            if (wparam == settings_slider_timer) {
+                if (care_dim_pending) {
+                    care_dim_pending = false;
+                    KillTimer(window, settings_slider_timer);
+                    commit_care_amount();
+                }
+                return 0;
+            }
+            if (wparam == settings_slider_timer + 1) { poll_diagnostics(); return 0; }
+            if (wparam == settings_feedback_timer) {
+                KillTimer(window, settings_feedback_timer);
+                diag_feedback_error = false;
+                set_text(diag_feedback, L"");
+                return 0;
+            }
             if (wparam == depth_storage_timer) { poll_depth_storage(); return 0; }
             if (wparam == depth_install_timer) { poll_depth_install(); return 0; }
             break;
@@ -1395,6 +1482,7 @@ struct Gui::Impl {
     Status status;
     std::vector<Display> monitors;
     std::wstring action_error;
+    std::wstring policy_error;
     bool draft{};
     bool tray_version4{};
     bool high_contrast{};
