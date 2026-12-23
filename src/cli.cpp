@@ -54,7 +54,7 @@ constexpr std::wstring_view help =
     L"  preset rename <name> <new-name> | export <name> <file.json> | import <file.json>\r\n"
     L"  startup on|off    Set whether TurboWallpaper launches at sign-in.\r\n"
     L"  play-during-fullscreen on|off\r\n"
-    L"      Keep playing when a fullscreen app covers the selected display.\r\n"
+    L"      Keep playing behind fullscreen or maximized apps on the selected display.\r\n"
     L"  exit              Close TurboWallpaper.\r\n"
     L"  --help            Show usage.\r\n";
 
@@ -461,7 +461,7 @@ std::wstring status_text(const Status& status) {
     result += L"Fit: ";
     result += fit_name(status.fit);
     result += status.launch_at_sign_in ? L"\r\nLaunch at sign-in: on\r\n" : L"\r\nLaunch at sign-in: off\r\n";
-    result += status.play_during_fullscreen ? L"Play during fullscreen: on\r\n" : L"Play during fullscreen: off\r\n";
+    result += status.play_during_fullscreen ? L"Play during fullscreen or maximized apps: on\r\n" : L"Play during fullscreen or maximized apps: off\r\n";
     if (status.frames.rendered) result += L"Frames rendered: " + std::to_wstring(*status.frames.rendered) + L"\r\n";
     if (status.frames.dropped) result += L"Frames dropped: " + std::to_wstring(*status.frames.dropped) + L"\r\n";
     if (!status.last_error.empty()) result += L"Last error: " + status.last_error + L"\r\n";

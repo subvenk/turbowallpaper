@@ -36,6 +36,9 @@ try {
         throw 'A failed first attempt should retain its diagnostic and the prior selection.'
     }
 
+    # A maximized test terminal can otherwise suspend the test clip immediately.
+    $changedFullscreenPreference = $true
+    Invoke-Turbo @('play-during-fullscreen', 'on')
     Invoke-Turbo @('set', $Clip, '--display', "$Display", '--fit', 'contain')
     $playing = Read-Playback
     if ($playing.playback -ne 'playing' -or $playing.clip -ne $Clip -or
@@ -59,15 +62,13 @@ try {
     }
 
     $oppositeFullscreenPreference = if ($paused.play_during_fullscreen) { 'off' } else { 'on' }
-    $changedFullscreenPreference = $true
     Invoke-Turbo @('play-during-fullscreen', $oppositeFullscreenPreference)
     $fullscreenChanged = Read-Playback
     if ($fullscreenChanged.play_during_fullscreen -eq $paused.play_during_fullscreen -or
         $fullscreenChanged.playback -ne 'paused') {
         throw 'Updating the fullscreen preference should preserve a manual pause.'
     }
-    Invoke-Turbo @('play-during-fullscreen', $originalFullscreenPreference)
-    $changedFullscreenPreference = $false
+    Invoke-Turbo @('play-during-fullscreen', 'on')
 
     Invoke-Turbo @('resume')
     Start-Sleep -Milliseconds 800

@@ -27,7 +27,7 @@ handles Store signing. This does not sign separate GitHub downloads.
 
 ## Pre-submission checks
 
-- Use a clean Windows 11 x64 test account. An existing desktop install can
+- Use clean x64 test accounts on Windows 10 (build 19041 or later) and Windows 11. An existing desktop install can
   conflict with the CLI alias, sign-in task and single session controller.
 - Test the packaged app through a private Store flight before public rollout.
   Launch from Start, choose an H.264 MP4, check that icons remain clickable,
@@ -50,7 +50,7 @@ Drop an MP4 into the app, choose a display and select Fill or Fit. Pause from
 the tray or use PowerShell to switch clips. Playback pauses during fullscreen
 apps by default. You can keep it running while you play or present.
 
-Requires Windows 11 x64 with Media Foundation. Use a local SDR H.264 MP4.
+Requires Windows 10 (build 19041 or later) or Windows 11, x64 with Media Foundation. Use a local SDR H.264 MP4.
 Playback is muted. No wallpaper videos are included.
 
 ## Certification notes and runFullTrust justification
