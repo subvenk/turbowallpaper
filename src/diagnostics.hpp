@@ -8,7 +8,7 @@
 
 namespace turbo {
 
-inline constexpr wchar_t app_version[] = L"0.5.0-rc.1";
+inline constexpr wchar_t app_version[] = L"0.5.0";
 
 // Enumerated transitions only. The ring never stores filenames, window titles,
 // input details or raw error text.

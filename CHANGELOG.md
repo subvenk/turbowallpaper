@@ -1,11 +1,10 @@
 # TurboWallpaper releases
 
-## 0.5.0-rc.1 · OLED care, performance profiles and diagnostics
+## 0.5.0 · OLED care, performance profiles and diagnostics
 
-This is a prerelease. v0.4.0 remains the latest stable download. No v0.5.0 performance
-measurements have been recorded yet. See
-[docs/v0.5.0-verification.md](docs/v0.5.0-verification.md) for passed automated
-checks and open hardware, visual and benchmark verification.
+This release carries forward the features in v0.5.0-rc.1. See the
+[verification checklist](docs/v0.5.0-verification.md) for automated test
+coverage and outstanding hardware checks. Performance benchmarks are pending.
 
 - Include Windows 10 x64 support from build 19041 and pause behind maximized
   apps even when the taskbar remains visible. The fullscreen preference

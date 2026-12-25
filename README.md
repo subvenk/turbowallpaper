@@ -7,9 +7,11 @@ Turn a local video or photo into a live wallpaper on Windows. Add depth,
 particles and a music visualizer that picks up the colors of your wallpaper.
 Control playback from the native app, the system tray or PowerShell.
 
-**[Download the Windows 11 x64 installer](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
+**[Download for Windows 10 and 11 x64](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
 
-**[v0.4.0 · Prism](https://github.com/subvenk/turbowallpaper/releases/tag/v0.4.0)** is the latest stable release. Try **Home → Built-in → Ronin**, then open **Edit effects → 3D Depth** and choose **Mouse parallax**. The six included depth scenes work offline without installing the optional AI engine.
+**[v0.5.0](https://github.com/subvenk/turbowallpaper/releases/tag/v0.5.0)** adds OLED care, performance profiles, diagnostics and Windows 10 support.
+
+To try a built-in scene, choose **Home → Built-in → Ronin**, then open **Edit effects → 3D Depth** and choose **Mouse parallax**. The six included depth scenes work offline without installing the optional AI engine.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/skyline.png">
@@ -22,14 +24,11 @@ While Home is in front, the preview shares the desktop video surface.
 Switching apps or tabs, minimizing, pausing or using high contrast brings
 back the cached still. No second video decoder runs for the preview.
 
-## OLED care, profiles and diagnostics (v0.5.0-rc.1 preview)
+## OLED care, profiles and diagnostics
 
-[Download the preview installer for Windows 10 and 11 x64](https://github.com/subvenk/turbowallpaper/releases/download/v0.5.0-rc.1/TurboWallpaper-Setup-x64.exe)
-or [see the preview notes and portable ZIP](https://github.com/subvenk/turbowallpaper/releases/tag/v0.5.0-rc.1).
-OLED care and automatic Eco on battery start off. The default profile is Original.
-Hardware, visual and performance checks
-are tracked in [the v0.5.0 verification checklist](docs/v0.5.0-verification.md);
-no v0.5.0 performance measurements have been recorded yet.
+Open **Settings** to configure these features. OLED care and automatic Eco on battery
+start off. The default profile is Original. See the [verification checklist](docs/v0.5.0-verification.md)
+for hardware checks and performance benchmarks that remain open.
 
 ### OLED care
 
@@ -223,11 +222,9 @@ Pick a video, close the controls and watch it play behind your icons. Drag anoth
 
 ## Install and use
 
-This compatibility preview targets x64 Windows 10 version 2004 (build 19041)
-and later, including Windows 11. Check your build with `winver`. The stable
-v0.4.0 installer linked above requires Windows 11. For Windows 10, use the
-installer or portable ZIP from the compatibility preview. The first compatibility
-preview ran on Windows 10 22H2 (build 19045).
+Use Windows 10 version 2004 (build 19041) or later, or Windows 11, on x64.
+Check your build with `winver`. The installer and portable ZIP both support
+the same Windows versions.
 
 Windows Media Foundation is required. On N editions, install the Media
 Feature Pack through Windows Optional Features and restart before testing.
@@ -400,7 +397,7 @@ The resulting `TurboWallpaper-Setup-x64.exe` is written to `dist`.
 The `policy` and `diagnostics` CTest targets cover deterministic care,
 profile, storage and report checks. See
 [docs/v0.5.0-verification.md](docs/v0.5.0-verification.md) for the automated
-checks run on v0.5.0-rc.1 and the hardware, visual,
+checks for v0.5.0 and the hardware, visual,
 benchmark and packaging checks that remain open.
 
 See [Microsoft Store packaging](store/README.md) for the separate MSIX
