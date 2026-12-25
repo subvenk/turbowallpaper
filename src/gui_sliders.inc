@@ -10,9 +10,10 @@ static constexpr UINT_PTR drag_timer = 904;
 
 void update_hint() {
     if (!error_label) return;
-    const auto& error = !action_error.empty() ? action_error : !status.last_error.empty() ? status.last_error :
-                        page == prism_id && !prism_error.empty() ? prism_error :
-                        !visual_error.empty() ? visual_error : library_error;
+    const std::wstring error = !action_error.empty() ? action_error : !status.last_error.empty() ? status.last_error :
+                               !policy_error.empty() ? policy_error :
+                               page == prism_id && !prism_error.empty() ? prism_error :
+                               !visual_error.empty() ? visual_error : library_error;
     showing_hint = error.empty() && ((page == prism_id && prism_tab != prism_presets_id) ||
                                     (page == visual_id && tab != look_id));
     if (!showing_hint) set_text(error_label,error);
@@ -362,6 +363,6 @@ void initialize_sliders() {
     add_help(pulse,L"Add a pulse of light that follows low notes and kick drums.");
     add_help(power,L"Show music from your default Windows audio output. Audio stays on this PC.");
     add_help(fit_select,L"Fill covers the screen and may crop edges. Fit shows the whole image and may leave borders.");
-    add_help(fullscreen,L"Keep the wallpaper running behind fullscreen games and videos. Leave off to save power.");
+    add_help(fullscreen,L"Keep playing behind fullscreen or maximized apps, even when the taskbar is visible.");
     add_help(startup,L"Start TurboWallpaper automatically when you sign in to Windows.");
 }

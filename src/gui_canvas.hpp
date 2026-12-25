@@ -15,6 +15,33 @@ namespace turbo::skyline {
 using Microsoft::WRL::ComPtr;
 using Box = D2D1_RECT_F;
 
+// DirectWrite can silently substitute a missing font. Pick the Windows 10
+// symbol family explicitly so private-use navigation glyphs remain legible.
+struct UiFonts {
+    const wchar_t* text = L"Segoe UI";
+    const wchar_t* icons = L"Segoe MDL2 Assets";
+};
+
+inline const UiFonts& ui_fonts() {
+    static const UiFonts fonts = [] {
+        UiFonts result;
+        ComPtr<IDWriteFactory> factory;
+        ComPtr<IDWriteFontCollection> families;
+        if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                      reinterpret_cast<IUnknown**>(factory.GetAddressOf()))) ||
+            FAILED(factory->GetSystemFontCollection(&families))) return result;
+        auto installed = [&](const wchar_t* name) {
+            UINT32 index{};
+            BOOL found{};
+            return SUCCEEDED(families->FindFamilyName(name, &index, &found)) && found;
+        };
+        if (installed(L"Segoe UI Variable")) result.text = L"Segoe UI Variable";
+        if (installed(L"Segoe Fluent Icons")) result.icons = L"Segoe Fluent Icons";
+        return result;
+    }();
+    return fonts;
+}
+
 constexpr Box rect(float x, float y, float w, float h) {
     return {x, y, x + w, y + h};
 }
@@ -42,7 +69,7 @@ class Canvas {
     IDWriteTextFormat* style(int size, bool bold, bool symbol) {
         auto& format = styles_[{size, bold, symbol}];
         if (format) return format.Get();
-        if (FAILED(text_->CreateTextFormat(symbol ? L"Segoe Fluent Icons" : L"Segoe UI Variable", nullptr,
+        if (FAILED(text_->CreateTextFormat(symbol ? ui_fonts().icons : ui_fonts().text, nullptr,
             bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(size), L"", &format))) return nullptr;
         format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);

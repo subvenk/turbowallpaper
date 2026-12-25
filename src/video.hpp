@@ -44,7 +44,14 @@ public:
     void check_error() const;
     void layout(const Display& display, Fit fit);
     void play();
-    void pause();
+    void pause(bool keep_visible = false);
+    // Care changes only touch the composition tree: one commit, no content draw.
+    // Returns false when the opaque cover could not be established.
+    bool care(bool dim, unsigned dim_percent, bool black, bool shift, int shift_x, int shift_y);
+    std::wstring_view care_error() const noexcept;
+    [[nodiscard]] unsigned width() const noexcept;
+    [[nodiscard]] unsigned height() const noexcept;
+    [[nodiscard]] std::optional<double> source_fps() const noexcept;
     bool visualize(const VisualSettings&, const AudioFrame&, float alpha, const Palette& colors);
     void clear_visualizer() noexcept;
     void mirror(const HomePreview&) noexcept;

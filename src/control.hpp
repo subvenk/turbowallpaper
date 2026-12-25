@@ -3,6 +3,8 @@
 #include "video.hpp"
 #include "models.hpp"
 #include "audio.hpp"
+#include "runtime_policy.hpp"
+#include "diagnostics.hpp"
 #include "visual_settings.hpp"
 
 #include <filesystem>
@@ -15,7 +17,8 @@ namespace turbo {
 enum class Command : unsigned {
     status, monitors, set, pause, resume, stop, gui, startup, exit, play_during_fullscreen,
     library_add, library_list, library_apply, library_favorite, library_remove, library_locate, library_cancel,
-    palette, palette_refresh, visualizer, prism
+    palette, palette_refresh, visualizer, prism,
+    policy, diagnostics, status_v5
 };
 enum class Playback : unsigned { stopped, loading, playing, paused, suspended, error };
 enum class Result : unsigned { success, invalid, unavailable, failed };
@@ -43,6 +46,33 @@ struct Status {
     FrameCounts frames;
 };
 
+struct ProfileStatus {
+    bool available{};
+    Profile selected{Profile::original};
+    Profile effective{Profile::original};
+    bool battery_override{};
+    PowerSource power{PowerSource::unknown};
+    std::wstring reason;
+    unsigned effects_fps_cap{60};
+    unsigned visualizer_fps_cap{60};
+    unsigned particle_cap{8192};
+};
+
+struct CareStatus {
+    bool available{};
+    bool enabled{};
+    CarePhase phase{CarePhase::off};
+    unsigned dim_after_minutes{5};
+    unsigned dim_percent{40};
+    unsigned black_after_minutes{};
+    bool shift_enabled{};
+    bool shift_active{};
+    bool shift_available{};
+    int offset_x{};
+    int offset_y{};
+    std::wstring reason;
+};
+
 struct Response {
     Result result{Result::success};
     std::wstring error;
@@ -65,6 +95,10 @@ struct Response {
     bool prism_overridden{};
     bool prism_depth_running{};
     uint64_t prism_frames{};
+    ProfileStatus profile;
+    CareStatus care;
+    DiagnosticsData diagnostics;
+    std::wstring policy_error;
 };
 
 // The CLI calls this only after parsing. A transport failure is returned as unavailable.

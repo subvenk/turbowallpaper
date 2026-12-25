@@ -106,7 +106,7 @@ std::vector<Display> displays() {
         if (GetMonitorInfoW(monitor, &info)) {
             auto& output = *reinterpret_cast<std::vector<Display>*>(data);
             output.push_back({0, info.szDevice, info.szDevice, info.szDevice,
-                              info.rcMonitor, (info.dwFlags & MONITORINFOF_PRIMARY) != 0});
+                              info.rcMonitor, (info.dwFlags & MONITORINFOF_PRIMARY) != 0, info.rcWork});
         }
         return TRUE;
     }, reinterpret_cast<LPARAM>(&result));

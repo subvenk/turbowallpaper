@@ -3,7 +3,8 @@
 param(
     [string] $Exe = "$PSScriptRoot/../out/build/Release/turbowallpaper.exe",
     [switch] $Fullscreen,
-    [switch] $Audio
+    [switch] $Audio,
+    [switch] $Maximized
 )
 $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
@@ -79,10 +80,11 @@ try {
     if (!$state.effects.depth -or !$state.effects.bloom -or !$state.effects.particles -or
         $state.effects.camera_mode -ne 'mouse') { throw 'Combined effect settings failed' }
     Assert-Motion playing 'Mouse parallax, bloom and particles'
-    if ($Fullscreen) {
+    if ($Fullscreen -or $Maximized) {
+        $kind = if ($Maximized) { "Maximized" } else { "Fullscreen" }
         Invoke-TestCli play-during-fullscreen off | Out-Null
-        Assert-Motion suspended 'Fullscreen foreground app'
-        if ((Read-TestState).reason -notmatch 'Fullscreen') { throw 'Expected a fullscreen foreground app' }
+        Assert-Motion suspended "$kind foreground app"
+        if ((Read-TestState).reason -ne "$kind app on the selected display") { throw "Expected a $kind foreground app" }
         Invoke-TestCli play-during-fullscreen on | Out-Null
         Assert-Motion playing 'Fullscreen override'
     }

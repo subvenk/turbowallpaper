@@ -3,13 +3,15 @@
 </p>
 <h1 align="center">TurboWallpaper</h1>
 
-Turn a local video or photo into a live wallpaper on Windows 11. Add depth,
+Turn a local video or photo into a live wallpaper on Windows. Add depth,
 particles and a music visualizer that picks up the colors of your wallpaper.
 Control playback from the native app, the system tray or PowerShell.
 
-**[Download the Windows 11 x64 installer](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
+**[Download for Windows 10 and 11 x64](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-Setup-x64.exe)** · [Portable ZIP](https://github.com/subvenk/turbowallpaper/releases/latest/download/TurboWallpaper-win-x64.zip)
 
-**[v0.4.0 · Prism](https://github.com/subvenk/turbowallpaper/releases/tag/v0.4.0)** is the latest stable release. Try **Home → Built-in → Ronin**, then open **Edit effects → 3D Depth** and choose **Mouse parallax**. The six included depth scenes work offline without installing the optional AI engine.
+**[v0.5.0](https://github.com/subvenk/turbowallpaper/releases/tag/v0.5.0)** adds OLED care, performance profiles, diagnostics and Windows 10 support.
+
+To try a built-in scene, choose **Home → Built-in → Ronin**, then open **Edit effects → 3D Depth** and choose **Mouse parallax**. The six included depth scenes work offline without installing the optional AI engine.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/skyline.png">
@@ -21,6 +23,84 @@ Control playback from the native app, the system tray or PowerShell.
 While Home is in front, the preview shares the desktop video surface.
 Switching apps or tabs, minimizing, pausing or using high contrast brings
 back the cached still. No second video decoder runs for the preview.
+
+## OLED care, profiles and diagnostics
+
+Open **Settings** to configure these features. OLED care and automatic Eco on battery
+start off. The default profile is Original. See the [verification checklist](docs/v0.5.0-verification.md)
+for hardware checks and performance benchmarks that remain open.
+
+### OLED care
+
+Open **Settings → OLED care** or use `turbowallpaper oled ...`. OLED care only
+changes TurboWallpaper's own desktop wallpaper layer. It never dims or moves the
+taskbar, desktop icons, other apps or the monitor itself, and it cannot promise
+to prevent burn-in. Brightness here means a black overlay opacity, not a panel
+brightness setting.
+
+- **Dim after**: off or 1–120 minutes without keyboard or mouse activity in the
+  Windows session. After the timeout the wallpaper darkens by **Dim amount**
+  (10–80% black overlay, default 40) while video keeps playing. **Preview
+  dimming** shows the chosen tint for five seconds without saving settings,
+  triggering blackout or changing the Windows idle clock.
+- **Black after**: off or 2–240 minutes of inactivity, and it must be longer than
+  Dim after when both are enabled. The wallpaper becomes black and playback
+  suspends, preserving the scene and position; session input restores it.
+  Manual Pause and Stop, lock, sleep, display-off, missing-display and
+  fullscreen or maximized apps still take priority. **Keep playing in fullscreen or maximized apps**
+  bypasses only the foreground app check. Input during a manual pause reveals a paused frame
+  instead of resuming playback.
+- **Pixel shift** (Fill sizing only): moves wallpaper content including effects
+  and the visualizer by at most two pixels per axis on a 16-step loop, with one
+  step per minute of active playback. Each move is at most one pixel per axis.
+  Fit keeps static edges visible, so pixel shift stays off with Fit.
+- Turning care off removes tint, blackout and shift while retaining the saved
+  timers and opacity. If the compositor cover cannot be created, the app keeps
+  ordinary playback and reports the care limitation instead of failing
+  playback.
+
+### Performance profiles
+
+Open **Settings → Performance**, the tray menu or use `turbowallpaper profile ...`.
+Profiles are runtime upper limits: they never raise a lower saved visualizer or
+particle value, and the applied caps are not written back into your settings.
+
+| Behavior | Original (default) | Balanced | Eco |
+|---|---|---|---|
+| Animated photos and independent effects | Saved setting | Up to 30 FPS | Up to 15 FPS |
+| Particles | Saved limit | Up to 512 | Up to 128 |
+| Visualizer | Saved setting | Up to 30 FPS, 64 bands | Up to 15 FPS, 32 bands; glow and bass pulse off |
+| Bloom, fog, light rays, depth of field | Saved settings | Saved settings | Off |
+| Video path | Saved settings | Saved settings | Prefers native video and bypasses graded frame-server processing |
+
+Source video cadence, speed and resolution are unchanged, so native 4K60
+video can remain expensive even in Eco. **Use Eco on battery** defaults off.
+When enabled and Windows reports battery power, Eco is applied without changing
+your selected profile; reconnecting AC power restores the selection. Power is
+read on enable, startup, resume and power notifications with a one-second
+debounce, not continuously on the render path. Unknown power uses the selected
+profile. A profile change that requires a different video path uses the normal
+pending replacement transaction and preserves playback position; switches are
+deferred while paused, blacked out or suspended.
+
+### Diagnostics
+
+Open **Settings → Diagnostics** or use `turbowallpaper diagnostics`. The page
+shows playback state and suspension reason, active media and render path,
+resolution and known source frame rate, process CPU and memory, audio capture
+and visualizer state, and recent transition events. The 1 Hz sampling timer runs
+only while the Diagnostics tab is visible and the window is not minimized;
+leaving the tab or closing the window stops it. Normal playback and status
+reads do not start a profiling sampler.
+
+**Copy safe report** and `turbowallpaper diagnostics report` use a separate
+allowlisted report in text or JSON. It includes app, Windows and architecture
+information, counters and relative event ages, and excludes clip names, paths,
+raw errors, device identifiers, window titles and audio content. Regular
+`status --json` remains available for local scripting and may contain paths, so
+do not share raw status output. `diagnostics sample` takes two snapshots one
+second apart in the CLI for measured CPU and presentation rate; missing or
+stale counters appear as unavailable or JSON `null`.
 
 ## Library
 
@@ -142,7 +222,12 @@ Pick a video, close the controls and watch it play behind your icons. Drag anoth
 
 ## Install and use
 
-TurboWallpaper targets Windows 11 x64 with Windows Media Foundation available.
+Use Windows 10 version 2004 (build 19041) or later, or Windows 11, on x64.
+Check your build with `winver`. The installer and portable ZIP both support
+the same Windows versions.
+
+Windows Media Foundation is required. On N editions, install the Media
+Feature Pack through Windows Optional Features and restart before testing.
 Use a local SDR H.264 MP4 up to 4K60. Playback is muted and loops automatically.
 Windows uses the display adapter's hardware decoder when available.
 Other codecs depend on installed Windows decoders. If playback stutters
@@ -229,6 +314,47 @@ palette, device availability, rendering flag, frame count and any error.
 `packet_age_us` estimates the time from the latest audio packet timestamp
 to the overlay's presentation call returning. It excludes display scan-out.
 
+### Performance, OLED care and diagnostics commands
+
+~~~powershell
+turbowallpaper profile status --json
+turbowallpaper profile set balanced
+turbowallpaper profile battery on
+turbowallpaper profile reset
+
+turbowallpaper oled status --json
+turbowallpaper oled on
+turbowallpaper oled dim-after 5
+turbowallpaper oled dim-amount 40
+turbowallpaper oled black-after 20
+turbowallpaper oled shift on
+turbowallpaper oled preview
+turbowallpaper oled off
+turbowallpaper oled reset
+
+turbowallpaper diagnostics
+turbowallpaper diagnostics --json
+turbowallpaper diagnostics sample --json
+turbowallpaper diagnostics report
+turbowallpaper diagnostics report --json
+turbowallpaper policy reset
+~~~
+
+Profiles accept `original`, `balanced` or `eco`; battery and shift accept `on`
+or `off`. Timers accept `off` or whole minutes (`dim-after` 1–120, `black-after`
+2–240), and `dim-amount` accepts 10–80, the default 40 included. `policy reset`
+is the explicit recovery for an unreadable or newer policy file; until then the
+app uses safe defaults and leaves the file untouched. Preferences are stored in
+a small versioned `policy.txt` next to the playback settings file, or under
+`TURBOWALLPAPER_TEST_PROFILE` when that isolated profile variable is set.
+
+`status --json` includes `profile`, `oled` and `policy_error` alongside the
+existing fields when the controller supports the v0.5 protocol. An older
+controller falls back to the legacy status fields with a notice on stderr.
+Offline reads show stored policy and never start the controller; a mutation can
+start the normal background controller without applying a wallpaper or
+changing startup registration.
+
 Pause returns the display to its Windows background and keeps the video position
 for the current session. Resume replays the last clip if the session has been
 stopped. Launch at sign-in is off by default. Enable it in the GUI or with
@@ -236,10 +362,12 @@ turbowallpaper startup on. It restores playback at sign-in only if playback was
 active when the previous session ended.
 
 Playback suspends when Windows locks, sleeps, turns off the display, or a
-foreground fullscreen app covers the selected screen. It resumes when all
+foreground app fills the selected display in fullscreen or maximized mode,
+even with the taskbar visible. Snapped windows and the TurboWallpaper
+controls keep playback running. It resumes when all
 automatic pause conditions clear, provided that you did not pause or stop it
-manually. Enable **Keep playing during fullscreen apps** in the GUI or run
-`turbowallpaper play-during-fullscreen on` to keep playing under fullscreen apps.
+manually. Enable **Keep playing in fullscreen or maximized apps** in the GUI or run
+`turbowallpaper play-during-fullscreen on` to keep playing in either case.
 Run `turbowallpaper play-during-fullscreen off` to restore the default behavior.
 The `play_during_fullscreen` field in `turbowallpaper status --json` reports
 the current preference.
@@ -266,6 +394,12 @@ The ZIP is written to dist/TurboWallpaper-win-x64.zip. To also build the
 installer, compile `scripts\TurboWallpaper.iss` with Inno Setup 6.
 The resulting `TurboWallpaper-Setup-x64.exe` is written to `dist`.
 
+The `policy` and `diagnostics` CTest targets cover deterministic care,
+profile, storage and report checks. See
+[docs/v0.5.0-verification.md](docs/v0.5.0-verification.md) for the automated
+checks for v0.5.0 and the hardware, visual,
+benchmark and packaging checks that remain open.
+
 See [Microsoft Store packaging](store/README.md) for the separate MSIX
 build and pre-submission checks.
 
@@ -281,7 +415,8 @@ For an isolated check of effects, pause priority, restart persistence and
 favorites, run the script below in an interactive Windows session. It briefly
 draws a test wallpaper. Lock, sleep, display and taskbar notifications are
 simulated on the test controller only. Add `-Audio` with music playing or
-`-Fullscreen` with a fullscreen app in front on the primary display.
+`-Fullscreen` with a fullscreen app in front on the primary display, or use
+`-Maximized` with a maximized foreground app and a visible taskbar.
 
 ~~~powershell
 pwsh -NoProfile -File .\tests\acceptance_tests.ps1

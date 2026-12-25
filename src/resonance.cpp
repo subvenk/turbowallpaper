@@ -1,4 +1,5 @@
 #include "resonance.hpp"
+#include "profile_effects.hpp"
 #include "native.hpp"
 #include <algorithm>
 #include <cmath>
@@ -18,6 +19,18 @@ Palette blend(Palette a, const Palette& b, float fraction) {
     }
     return a;
 }
+}
+
+void Resonance::apply_limits(const ProfileLimits& limits) noexcept {
+    limits_ = limits;
+    // sync() compares the effective values with the last configured ones and
+    // reconfigures capture only when bands, sensitivity or smoothing change.
+}
+
+VisualSettings Resonance::effective() const {
+    auto result = settings_;
+    apply_visual_limits(result, limits_);
+    return result;
 }
 
 void Resonance::recolor() {
@@ -90,6 +103,7 @@ void Resonance::reset(Video* video) {
     armed_ = false;
     timer_.reset();
     audio_.reset();
+    configured_ = false;
     if (video) video->clear_visualizer();
     shown_ = {};
     alpha_ = bass_ = 0;
@@ -98,7 +112,10 @@ void Resonance::reset(Video* video) {
 }
 
 void Resonance::sync(Video* video, bool playing, bool prism_audio) noexcept {
-    const bool visual = playing && video && settings_.enabled && settings_.opacity;
+    const auto active = effective();
+    const bool visual = playing && video && active.enabled && active.opacity;
+    const bool visual_was_active = visual_active_;
+    const bool had_audio = audio_ != nullptr;
     if (!visual && visual_active_) {
         if (video) video->clear_visualizer();
         alpha_ = 0;
@@ -106,7 +123,8 @@ void Resonance::sync(Video* video, bool playing, bool prism_audio) noexcept {
         armed_ = false;
     }
     visual_active_ = visual;
-    if (!playing || !video || (!visual && !prism_audio)) {
+    capture_requested_ = visual || (playing && video && prism_audio);
+    if (!capture_requested_) {
         if (audio_ || timer_) reset(video);
         return;
     }
@@ -118,9 +136,24 @@ void Resonance::sync(Video* video, bool playing, bool prism_audio) noexcept {
             check_win(bool(*timer_), "Create visualizer timer");
             audio_ = std::make_unique<AudioCapture>();
             error_.clear();
+            configured_ = false;
             next_ = Clock::now();
         }
-        audio_->configure(settings_.bands, settings_.sensitivity, settings_.smoothing);
+        if (!configured_ || configured_bands_ != active.bands ||
+            configured_sensitivity_ != active.sensitivity || configured_smoothing_ != active.smoothing) {
+            audio_->configure(active.bands, active.sensitivity, active.smoothing);
+            configured_bands_ = active.bands;
+            configured_sensitivity_ = active.sensitivity;
+            configured_smoothing_ = active.smoothing;
+            configured_ = true;
+        }
+        if (visual && !visual_was_active && had_audio && !armed_) {
+            // Capture was kept alive for reactive Prism audio. Give the
+            // visualizer an immediate timer wake instead of waiting for the
+            // next silent/active transition.
+            next_ = Clock::now();
+            schedule();
+        }
     } catch (const std::exception& e) {
         error_ = wide(e.what());
         retry_ = Clock::now() + std::chrono::seconds(3);
@@ -136,7 +169,7 @@ HANDLE Resonance::wake() const {
 void Resonance::schedule() {
     using namespace std::chrono;
     const auto now = Clock::now();
-    const auto interval = nanoseconds(1000000000 / settings_.fps);
+    const auto interval = nanoseconds(1000000000 / effective_fps());
     next_ += interval;
     if (next_ <= now) next_ = now + interval;
     LARGE_INTEGER when{};
@@ -147,7 +180,7 @@ void Resonance::schedule() {
 
 bool Resonance::render(Video& video) noexcept {
     try {
-        if (!audio_) return false;
+        if (!audio_ || !visual_active_) return false;
         const auto now = Clock::now();
         auto frame = audio_->snapshot();
         packet_age_us_ = 0;
@@ -171,7 +204,7 @@ bool Resonance::render(Video& video) noexcept {
         }
         last_render_ = now;
         colors_ = blend(from_, to_, std::min(1.f, std::chrono::duration<float>(now-transition_).count()*2));
-        if (video.visualize(settings_, shown_, alpha_, colors_)) {
+        if (video.visualize(effective(), shown_, alpha_, colors_)) {
             ++frames_;
             // Latest packet start to Present return. This excludes scan-out.
             if (stamp) {

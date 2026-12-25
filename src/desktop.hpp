@@ -13,6 +13,7 @@ struct Display {
     std::wstring device;
     RECT bounds{};
     bool primary{};
+    RECT work_area{}; // Local to the controller. Refreshed with bounds on display/settings changes.
 };
 
 std::vector<Display> displays();

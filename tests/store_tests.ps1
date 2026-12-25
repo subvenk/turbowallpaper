@@ -10,6 +10,12 @@ try {
     if ($identity.Name -ne 'TurboWallpaper.PackagingTest' -or $identity.ProcessorArchitecture -ne 'x64') {
         throw 'Wrong test identity or architecture'
     }
+    # The installer and packaged app must accept the same Windows 10 baseline.
+    $setup = Get-Content -LiteralPath "$root/scripts/TurboWallpaper.iss" -Raw
+    if ($setup -notmatch '(?m)^MinVersion=10\.0\.19041\r?$' -or
+        $manifest.Package.Dependencies.TargetDeviceFamily.MinVersion -ne '10.0.19041.0') {
+        throw 'Windows 10 version 2004 must be accepted by both packages'
+    }
     $app = $manifest.Package.Applications.Application
     $task = $app.Extensions.Extension | Where-Object Category -eq 'windows.startupTask'
     $cli = $app.Extensions.Extension | Where-Object Category -eq 'windows.appExecutionAlias'

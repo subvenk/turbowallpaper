@@ -245,8 +245,11 @@ void paint_visual(COLORREF ink, COLORREF dim) {
     } else if (tab == bass_id) {
         canvas.label(L"Adds a soft glow on low beats.", rect(x2, y + 47, w, 36), 14, dim);
     }
-    canvas.label(overridden ? L"Editing this wallpaper" : L"Editing global settings",
-                 rect(x, y + 192, static_cast<float>(body - 305), 34), 14, dim);
+    std::wstring editing_note = overridden ? L"Editing this wallpaper" : L"Editing global settings";
+    if (profile.available && profile.effective != Profile::original)
+        editing_note += L"  \u00b7  " + std::wstring(profile_name(profile.effective)) + L" caps visualizer to " +
+            std::to_wstring(profile.visualizer_fps_cap) + L" FPS";
+    canvas.label(editing_note, rect(x, y + 192, static_cast<float>(body - 305), 34), 14, dim);
 }
 
 void paint_preview(const DRAWITEMSTRUCT& item) {
@@ -259,7 +262,9 @@ void paint_preview(const DRAWITEMSTRUCT& item) {
         canvas.box(area, high_contrast ? GetSysColor(COLOR_WINDOW) : panel, 12);
     if (visual.enabled && status.playback == Playback::playing && fade > 0) {
         try {
-            draw_visualizer(canvas.target(), area, visual, audio, fade, colors);
+            auto effective = visual;
+            if (profile.available) apply_visual_limits(effective, profile_limits(profile.effective));
+            draw_visualizer(canvas.target(), area, effective, audio, fade, colors);
         } catch (const std::exception& e) {
             visual_error = wide(e.what());
         }
